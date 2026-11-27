@@ -549,6 +549,15 @@ class LeadCsvImportService
         $normalizedPhone = $this->normalizePhone($phoneNumber);
         $normalizedBusinessNumber = $this->normalizePhone($businessNumber);
 
+        if (
+            $businessName === ''
+            && $normalizedPhone === ''
+            && $normalizedBusinessNumber === ''
+            && ($values['lead_type'] ?? '') !== ''
+        ) {
+            $errors[] = 'Business Name or a phone number is required for a lead.';
+        }
+
         if (mb_strlen($businessName) > 255) {
             $errors[] = 'Business Name exceeds 255 characters.';
         }
@@ -664,7 +673,21 @@ class LeadCsvImportService
 
     private function normalizeIndustry(string $value): string
     {
-        return mb_strtolower(preg_replace('/\s+/', ' ', trim($value)) ?? '');
+        $value = preg_replace('/^\p{L}\.\s*/u', '', trim($value)) ?? trim($value);
+        $value = str_replace('&', ' and ', $value);
+        $value = mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $value) ?? $value);
+        $words = preg_split('/\s+/', trim($value), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $pluralAliases = [
+            'packers' => 'packer',
+            'movers' => 'mover',
+            'tours' => 'tour',
+            'travels' => 'travel',
+        ];
+
+        return implode(' ', array_map(
+            fn (string $word): string => $pluralAliases[$word] ?? $word,
+            $words,
+        ));
     }
 
     private function normalizePhone(string $value): string
