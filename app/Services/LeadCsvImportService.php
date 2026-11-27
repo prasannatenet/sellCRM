@@ -13,22 +13,96 @@ class LeadCsvImportService
 {
     private const MAX_ROWS = 5000;
 
+    private const DELIMITERS = [',', ';', "\t", '|'];
+
+    /**
+     * @var array<int, string|null>
+     */
+    private const DEFAULT_COLUMN_FIELDS = [
+        'industry_type',
+        'calling_date',
+        null,
+        'business_name',
+        'phone_number',
+        'business_number',
+        'contact_name',
+        'linkedin_url',
+        'facebook',
+        'instagram',
+        'email',
+        'lead_type',
+        'meeting_start_date',
+        'meeting_due_date',
+        'notes',
+    ];
+
+    /**
+     * @var array<int, string|null>
+     */
+    private const LEGACY_DEFAULT_COLUMN_FIELDS = [
+        'industry_type',
+        'calling_date',
+        null,
+        'business_name',
+        'phone_number',
+        'business_number',
+        'contact_name',
+        'website',
+        'linkedin_url',
+        'facebook',
+        'instagram',
+        'meeting_date',
+        'meeting_start',
+        'meeting_end',
+    ];
+
     /**
      * @var array<string, string|null>
      */
     private const HEADER_FIELDS = [
+        'data' => 'industry_type',
+        'datatypeindustrytype' => 'industry_type',
+        'datatypeindustry' => 'industry_type',
         'industrytype' => 'industry_type',
         'callingdate' => 'calling_date',
         'sno' => null,
+        'f1businessname' => 'business_name',
         'businessname' => 'business_name',
+        'f2contactno' => 'phone_number',
+        'contactno' => 'phone_number',
+        'contactnumber' => 'phone_number',
         'phonenumber' => 'phone_number',
+        'contactphone' => 'phone_number',
+        'f3businessno' => 'business_number',
+        'f3busniessno' => 'business_number',
+        'businessno' => 'business_number',
         'businessnumber' => 'business_number',
+        'mobilenumber' => 'business_number',
+        'f4contactname' => 'contact_name',
         'contactname' => 'contact_name',
         'website' => 'website',
+        'f5linwebsitek' => 'linkedin_url',
+        'f5linkedinurl' => 'linkedin_url',
+        'linwebsitek' => 'linkedin_url',
         'linkedin' => 'linkedin_url',
         'linkedinurl' => 'linkedin_url',
+        'f6facebookpage' => 'facebook',
+        'facebookpage' => 'facebook',
         'facebook' => 'facebook',
+        'f7instagramid' => 'instagram',
+        'instagramid' => 'instagram',
         'instagram' => 'instagram',
+        'f8emailid' => 'email',
+        'emailid' => 'email',
+        'emailaddress' => 'email',
+        'email' => 'email',
+        'leadstype' => 'lead_type',
+        'leadtype' => 'lead_type',
+        'meetingsdate' => 'meeting_start_date',
+        'meetingstartdate' => 'meeting_start_date',
+        'meetingddate' => 'meeting_due_date',
+        'meetingduedate' => 'meeting_due_date',
+        'notes' => 'notes',
         'meetingdate' => 'meeting_date',
         'meetingstart' => 'meeting_start',
         'meetingend' => 'meeting_end',
@@ -43,9 +117,9 @@ class LeadCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    public function preview(string $filePath): array
+    public function preview(string $filePath, string $leadMonth): array
     {
-        return $this->analyze($filePath);
+        return $this->analyze($filePath, $leadMonth);
     }
 
     /**
@@ -57,9 +131,9 @@ class LeadCsvImportService
      *     issues: array<int, array<string, mixed>>
      * }
      */
-    public function import(string $filePath, User $owner): array
+    public function import(string $filePath, User $owner, string $leadMonth): array
     {
-        $analysis = $this->analyze($filePath);
+        $analysis = $this->analyze($filePath, $leadMonth);
         $validRows = array_filter($analysis['rows'], fn (array $row): bool => $row['status'] === 'Ready');
 
         DB::transaction(function () use ($validRows, $owner): void {
@@ -102,7 +176,7 @@ class LeadCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    private function analyze(string $filePath): array
+    private function analyze(string $filePath, string $leadMonth): array
     {
         $stream = fopen($filePath, 'rb');
 
@@ -113,7 +187,12 @@ class LeadCsvImportService
         }
 
         try {
-            $headers = fgetcsv($stream, null, ',', '"', '\\');
+            $delimiter = $this->detectDelimiter($stream);
+            $headers = fgetcsv($stream, null, $delimiter, '"', '\\');
+
+            while ($headers !== false && ($this->isBlankRecord($headers) || $this->isSeparatorPreamble($headers))) {
+                $headers = fgetcsv($stream, null, $delimiter, '"', '\\');
+            }
 
             if ($headers === false) {
                 throw ValidationException::withMessages([
@@ -122,8 +201,44 @@ class LeadCsvImportService
             }
 
             $headerMap = $this->mapHeaders($headers);
-            $this->validateHeaders($headerMap);
-            $sourceRows = $this->readRows($stream, $headerMap);
+            $hasRecognizedHeaders = $this->hasRecognizedHeader($headers);
+            $headerlessColumnCounts = [
+                count(self::DEFAULT_COLUMN_FIELDS),
+                count(self::LEGACY_DEFAULT_COLUMN_FIELDS),
+            ];
+            $hasMappedHeaders = count(array_filter(
+                $headerMap,
+                fn (?string $field): bool => $field !== null,
+            )) > 0;
+
+            if (
+                ! $hasMappedHeaders
+                && (
+                    $hasRecognizedHeaders
+                    || (
+                        count($headers) > 1
+                        && ! in_array(count($headers), $headerlessColumnCounts, true)
+                    )
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'file' => 'The CSV headers could not be matched. Use the documented headers or the supported headerless column order.',
+                ]);
+            }
+
+            $hasHeaders = $hasRecognizedHeaders
+                || ! in_array(count($headers), $headerlessColumnCounts, true);
+
+            if (! $hasHeaders) {
+                $headerMap = $this->defaultHeaderMap(count($headers));
+            }
+
+            $sourceRows = $this->readRows(
+                $stream,
+                $headerMap,
+                $delimiter,
+                $hasHeaders ? null : $headers,
+            );
         } finally {
             fclose($stream);
         }
@@ -136,7 +251,7 @@ class LeadCsvImportService
         $invalidCount = 0;
 
         foreach ($sourceRows as $sourceRow) {
-            $row = $this->validateRow($sourceRow, $industries);
+            $row = $this->validateRow($sourceRow, $industries, $leadMonth);
 
             if ($row['errors'] !== []) {
                 $row['status'] = 'Needs attention';
@@ -208,58 +323,148 @@ class LeadCsvImportService
     }
 
     /**
-     * @param  array<int, string|null>  $headerMap
+     * @param  resource  $stream
      */
-    private function validateHeaders(array $headerMap): void
+    private function detectDelimiter($stream): string
     {
-        $mappedFields = array_values(array_filter($headerMap));
-        $missingHeaders = array_diff(['industry_type', 'business_name'], $mappedFields);
+        $bestDelimiter = ',';
+        $bestRecognizedHeaders = -1;
+        $bestColumnCount = -1;
 
-        if (! in_array('phone_number', $mappedFields, true) && ! in_array('business_number', $mappedFields, true)) {
-            $missingHeaders[] = 'Phone Number or Business Number';
+        foreach (self::DELIMITERS as $delimiter) {
+            rewind($stream);
+            $record = fgetcsv($stream, null, $delimiter, '"', '\\');
+
+            if ($record === false) {
+                continue;
+            }
+
+            $recognizedHeaders = $this->recognizedHeaderCount($record);
+            $columnCount = count($record);
+
+            if (
+                $recognizedHeaders > $bestRecognizedHeaders
+                || ($recognizedHeaders === $bestRecognizedHeaders && $columnCount > $bestColumnCount)
+            ) {
+                $bestDelimiter = $delimiter;
+                $bestRecognizedHeaders = $recognizedHeaders;
+                $bestColumnCount = $columnCount;
+            }
         }
 
-        if ($missingHeaders !== []) {
-            throw ValidationException::withMessages([
-                'file' => 'The CSV is missing required columns: '.implode(', ', $missingHeaders).'.',
-            ]);
+        rewind($stream);
+
+        return $bestDelimiter;
+    }
+
+    /**
+     * @param  array<int, mixed>  $headers
+     */
+    private function hasRecognizedHeader(array $headers): bool
+    {
+        return $this->recognizedHeaderCount($headers) > 0;
+    }
+
+    /**
+     * @param  array<int, mixed>  $headers
+     */
+    private function recognizedHeaderCount(array $headers): int
+    {
+        $count = 0;
+
+        foreach ($headers as $header) {
+            if (array_key_exists($this->normalizeHeader((string) $header), self::HEADER_FIELDS)) {
+                $count++;
+            }
         }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<int, mixed>  $record
+     */
+    private function isSeparatorPreamble(array $record): bool
+    {
+        return count($record) === 2
+            && strtolower(trim((string) $record[0])) === 'sep='
+            && trim((string) $record[1]) === '';
+    }
+
+    /**
+     * @param  array<int, mixed>  $record
+     */
+    private function isBlankRecord(array $record): bool
+    {
+        return array_filter($record, fn ($value): bool => trim((string) $value) !== '') === [];
+    }
+
+    /**
+     * @return array<int, string|null>
+     */
+    private function defaultHeaderMap(int $columnCount): array
+    {
+        $fields = $columnCount === count(self::DEFAULT_COLUMN_FIELDS)
+            ? self::DEFAULT_COLUMN_FIELDS
+            : self::LEGACY_DEFAULT_COLUMN_FIELDS;
+        $headerMap = [];
+
+        for ($index = 0; $index < $columnCount; $index++) {
+            $headerMap[$index] = $fields[$index] ?? null;
+        }
+
+        return $headerMap;
     }
 
     /**
      * @param  resource  $stream
      * @param  array<int, string|null>  $headerMap
+     * @param  array<int, mixed>|null  $firstDataRow
      * @return array<int, array{line: int, values: array<string, string>}>
      */
-    private function readRows($stream, array $headerMap): array
+    private function readRows($stream, array $headerMap, string $delimiter, ?array $firstDataRow = null): array
     {
         $rows = [];
-        $line = 1;
+        $line = 0;
 
-        while (($csvRow = fgetcsv($stream, null, ',', '"', '\\')) !== false) {
+        if ($firstDataRow !== null) {
             $line++;
+            $this->appendRow($rows, $firstDataRow, $headerMap, $line);
+        }
 
-            if (array_filter($csvRow, fn ($value): bool => trim((string) $value) !== '') === []) {
-                continue;
-            }
-
-            if (count($rows) >= self::MAX_ROWS) {
-                throw ValidationException::withMessages([
-                    'file' => 'The CSV exceeds the maximum of '.self::MAX_ROWS.' data rows.',
-                ]);
-            }
-
-            $values = [];
-            foreach ($headerMap as $index => $field) {
-                if ($field !== null) {
-                    $values[$field] = trim((string) ($csvRow[$index] ?? ''));
-                }
-            }
-
-            $rows[] = ['line' => $line, 'values' => $values];
+        while (($csvRow = fgetcsv($stream, null, $delimiter, '"', '\\')) !== false) {
+            $line++;
+            $this->appendRow($rows, $csvRow, $headerMap, $line);
         }
 
         return $rows;
+    }
+
+    /**
+     * @param  array<int, array{line: int, values: array<string, string>}>  $rows
+     * @param  array<int, mixed>  $csvRow
+     * @param  array<int, string|null>  $headerMap
+     */
+    private function appendRow(array &$rows, array $csvRow, array $headerMap, int $line): void
+    {
+        if (array_filter($csvRow, fn ($value): bool => trim((string) $value) !== '') === []) {
+            return;
+        }
+
+        if (count($rows) >= self::MAX_ROWS) {
+            throw ValidationException::withMessages([
+                'file' => 'The CSV exceeds the maximum of '.self::MAX_ROWS.' data rows.',
+            ]);
+        }
+
+        $values = [];
+        foreach ($headerMap as $index => $field) {
+            if ($field !== null) {
+                $values[$field] = trim((string) ($csvRow[$index] ?? ''));
+            }
+        }
+
+        $rows[] = ['line' => $line, 'values' => $values];
     }
 
     /**
@@ -274,7 +479,9 @@ class LeadCsvImportService
                 $key = $this->normalizeIndustry($value);
 
                 if (array_key_exists($key, $lookup)) {
-                    $lookup[$key] = null;
+                    if ($lookup[$key]?->id !== $industry->id) {
+                        $lookup[$key] = null;
+                    }
                 } else {
                     $lookup[$key] = $industry;
                 }
@@ -327,32 +534,27 @@ class LeadCsvImportService
      * @param  array<string, Industry|null>  $industries
      * @return array<string, mixed>
      */
-    private function validateRow(array $sourceRow, array $industries): array
-    {
+    private function validateRow(
+        array $sourceRow,
+        array $industries,
+        string $leadMonth,
+    ): array {
         $values = $sourceRow['values'];
         $errors = [];
         $businessName = $values['business_name'] ?? '';
         $industryType = $values['industry_type'] ?? '';
-        $industry = $industries[$this->normalizeIndustry($industryType)] ?? null;
+        $industry = $industryType === '' ? null : ($industries[$this->normalizeIndustry($industryType)] ?? null);
         $phoneNumber = $values['phone_number'] ?? '';
         $businessNumber = $values['business_number'] ?? '';
         $normalizedPhone = $this->normalizePhone($phoneNumber);
         $normalizedBusinessNumber = $this->normalizePhone($businessNumber);
 
-        if ($businessName === '') {
-            $errors[] = 'Business Name is required.';
-        } elseif (mb_strlen($businessName) > 255) {
+        if (mb_strlen($businessName) > 255) {
             $errors[] = 'Business Name exceeds 255 characters.';
         }
 
-        if ($industryType === '') {
-            $errors[] = 'Industry Type is required.';
-        } elseif ($industry === null) {
+        if ($industryType !== '' && $industry === null) {
             $errors[] = "Industry Type '{$industryType}' does not match an admin-created industry name or code.";
-        }
-
-        if ($normalizedPhone === '' && $normalizedBusinessNumber === '') {
-            $errors[] = 'Provide a Phone Number or Business Number.';
         }
 
         foreach ([
@@ -363,6 +565,8 @@ class LeadCsvImportService
             'LinkedIn URL' => [$values['linkedin_url'] ?? '', 255],
             'Facebook' => [$values['facebook'] ?? '', 255],
             'Instagram' => [$values['instagram'] ?? '', 255],
+            'Email ID' => [$values['email'] ?? '', 255],
+            'Leads Type' => [$values['lead_type'] ?? '', 255],
         ] as $label => [$value, $maxLength]) {
             if (mb_strlen($value) > $maxLength) {
                 $errors[] = "{$label} exceeds {$maxLength} characters.";
@@ -389,6 +593,16 @@ class LeadCsvImportService
             $errors[] = 'Meeting End is invalid.';
         }
 
+        $meetingStartDate = $this->parseDate($values['meeting_start_date'] ?? '');
+        if (($values['meeting_start_date'] ?? '') !== '' && $meetingStartDate === null) {
+            $errors[] = 'Meeting (S) Date is invalid.';
+        }
+
+        $meetingDueDate = $this->parseDate($values['meeting_due_date'] ?? '');
+        if (($values['meeting_due_date'] ?? '') !== '' && $meetingDueDate === null) {
+            $errors[] = 'Meeting (D) Date is invalid.';
+        }
+
         if ($meetingStart !== null && $meetingEnd !== null && $meetingEnd <= $meetingStart) {
             $errors[] = 'Meeting End must be later than Meeting Start.';
         }
@@ -396,7 +610,8 @@ class LeadCsvImportService
         return [
             'line' => $sourceRow['line'],
             'business_name' => $businessName,
-            'industry_type' => $industryType,
+            'industry_type' => $industry?->name ?? $industryType,
+            'lead_month' => $leadMonth,
             'phone_number' => $phoneNumber,
             'business_number' => $businessNumber,
             'contact_name' => $values['contact_name'] ?? '',
@@ -404,10 +619,19 @@ class LeadCsvImportService
             'meeting_date' => $meetingDate,
             'meeting_start' => $meetingStart,
             'meeting_end' => $meetingEnd,
+            'linkedin_url' => $values['linkedin_url'] ?? '',
+            'facebook' => $values['facebook'] ?? '',
+            'instagram' => $values['instagram'] ?? '',
+            'email' => $values['email'] ?? '',
+            'lead_type' => $values['lead_type'] ?? '',
+            'meeting_start_date' => $meetingStartDate,
+            'meeting_due_date' => $meetingDueDate,
+            'notes' => $values['notes'] ?? '',
             'errors' => $errors,
             'status' => '',
             'data' => [
                 'industry_id' => $industry?->id,
+                'lead_month' => $leadMonth,
                 'business_name' => $businessName,
                 'contact_name' => $values['contact_name'] ?? null,
                 'phone_number' => $phoneNumber !== '' ? $phoneNumber : null,
@@ -418,6 +642,11 @@ class LeadCsvImportService
                 'linkedin_url' => $values['linkedin_url'] ?? null,
                 'facebook' => $values['facebook'] ?? null,
                 'instagram' => $values['instagram'] ?? null,
+                'email' => ($values['email'] ?? '') !== '' ? $values['email'] : null,
+                'lead_type' => ($values['lead_type'] ?? '') !== '' ? $values['lead_type'] : null,
+                'meeting_start_date' => $meetingStartDate,
+                'meeting_due_date' => $meetingDueDate,
+                'notes' => ($values['notes'] ?? '') !== '' ? $values['notes'] : null,
                 'calling_date' => $callingDate,
                 'meeting_date' => $meetingDate,
                 'meeting_start' => $meetingStart,
@@ -468,6 +697,8 @@ class LeadCsvImportService
             '!d-m-Y',
             '!m-d-Y',
             '!d.m.Y',
+            '!j M Y',
+            '!j F Y',
         ] as $format) {
             $date = DateTimeImmutable::createFromFormat($format, $value);
             $errors = DateTimeImmutable::getLastErrors();

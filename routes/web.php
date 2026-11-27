@@ -68,6 +68,9 @@ Route::middleware(['auth', 'permission:employees'])->prefix('admin')->name('admi
 Route::middleware(['auth', 'permission:employees'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/industries', [IndustryController::class, 'index'])->name('industries.index');
     Route::post('/industries', [IndustryController::class, 'store'])->name('industries.store');
+    Route::get('/industries/{industry}/edit', [IndustryController::class, 'edit'])->name('industries.edit');
+    Route::put('/industries/{industry}', [IndustryController::class, 'update'])->name('industries.update');
+    Route::delete('/industries/{industry}', [IndustryController::class, 'destroy'])->name('industries.destroy');
     Route::get('/locations', [LocationController::class, 'index'])->name('locations.index');
     Route::post('/locations/countries', [LocationController::class, 'storeCountry'])->name('locations.countries.store');
     Route::post('/locations/states', [LocationController::class, 'storeState'])->name('locations.states.store');

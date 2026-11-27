@@ -10,6 +10,7 @@ class Lead extends Model
     protected $fillable = [
         'owner_id',
         'industry_id',
+        'lead_month',
         'business_name',
         'contact_name',
         'phone_number',
@@ -20,6 +21,11 @@ class Lead extends Model
         'linkedin_url',
         'facebook',
         'instagram',
+        'email',
+        'lead_type',
+        'meeting_start_date',
+        'meeting_due_date',
+        'notes',
         'calling_date',
         'meeting_date',
         'meeting_start',
@@ -31,6 +37,9 @@ class Lead extends Model
         return [
             'calling_date' => 'date',
             'meeting_date' => 'date',
+            'meeting_start_date' => 'date',
+            'meeting_due_date' => 'date',
+            'lead_month' => 'date',
         ];
     }
 

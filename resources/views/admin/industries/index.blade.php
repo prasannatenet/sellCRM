@@ -4,6 +4,9 @@
 @if($errors->any())
     <div class="alert alert-danger"><ul class="mb-0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
 @endif
+@if(session('success'))
+    <div class="alert alert-success">{{ session('success') }}</div>
+@endif
 <div class="mb-4">
     <h2 class="h4 mb-1">Industry Types</h2>
     <p class="text-secondary mb-0">Create business industries and assign each a unique code for lead classification.</p>
@@ -32,15 +35,25 @@
             <h3 class="h5 mb-3">Industries</h3>
             <div class="table-responsive">
                 <table class="table align-middle mb-0">
-                    <thead class="table-light"><tr><th>Industry / Business Type</th><th>Unique Code</th></tr></thead>
+                    <thead class="table-light"><tr><th>Industry / Business Type</th><th>Unique Code</th><th class="text-end">Actions</th></tr></thead>
                     <tbody>
                         @forelse($industries as $industry)
                             <tr>
                                 <td>{{ $industry->name }}</td>
                                 <td><span class="badge text-bg-light border">{{ $industry->code }}</span></td>
+                                <td>
+                                    <div class="d-flex justify-content-end gap-2">
+                                        <a class="btn btn-sm btn-outline-primary" href="{{ route('admin.industries.edit', $industry) }}">Edit</a>
+                                        <form method="POST" action="{{ route('admin.industries.destroy', $industry) }}" onsubmit="return confirm('Delete this industry type?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button class="btn btn-sm btn-outline-danger">Delete</button>
+                                        </form>
+                                    </div>
+                                </td>
                             </tr>
                         @empty
-                            <tr><td colspan="2" class="text-center py-4 text-secondary">No industry types have been created yet.</td></tr>
+                            <tr><td colspan="3" class="text-center py-4 text-secondary">No industry types have been created yet.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
