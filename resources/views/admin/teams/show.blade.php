@@ -81,30 +81,6 @@
                 </div>
             @endif
         </div>
-        <div class="crm-card p-4">
-            <h3 class="h5 mb-3">Add Team Member</h3>
-            <form method="POST" action="{{ route('admin.teams.members.store', $team) }}">
-                @csrf
-                <div class="mb-3"><label class="form-label">Full Name</label><input class="form-control" name="name" value="{{ old('name') }}" required></div>
-                <div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email" value="{{ old('email') }}" required></div>
-                <div class="mb-3"><label class="form-label">Password</label><input type="password" class="form-control" name="password" minlength="8" required></div>
-                <div class="row">
-                    <div class="col-md-6 mb-3"><label class="form-label">Mobile</label><input class="form-control" name="mobile" value="{{ old('mobile') }}"></div>
-                    <div class="col-md-6 mb-3"><label class="form-label">Employee ID</label><input class="form-control" name="employee_id" value="{{ old('employee_id') }}"></div>
-                </div>
-                <div class="mb-3"><label class="form-label">Role</label><select class="form-select" name="role"><option value="employee">Sales Employee</option><option value="team_leader">Team Leader</option></select></div>
-                <label class="form-label">Permitted Tabs</label>
-                <div class="permission-group">
-                    @foreach($permissions as $permission)
-                        <label class="form-check d-block mb-2">
-                            <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}">
-                            <span class="form-check-label">{{ $permission->name }}</span>
-                        </label>
-                    @endforeach
-                </div>
-                <button class="btn btn-primary w-100 mt-3">Create Member</button>
-            </form>
-        </div>
     </div>
 </div>
 @endsection

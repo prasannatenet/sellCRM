@@ -36,6 +36,15 @@ Route::middleware('auth')->group(function () {
 
 Route::middleware(['auth', 'permission:leads'])->get('/leads', [LeadController::class, 'index'])
     ->name('leads.index');
+Route::middleware(['auth', 'permission:leads'])->get('/leads/{lead}', [LeadController::class, 'show'])
+    ->whereNumber('lead')
+    ->name('leads.show');
+Route::middleware(['auth', 'permission:leads'])->get('/leads/{lead}/edit', [LeadController::class, 'edit'])
+    ->whereNumber('lead')
+    ->name('leads.edit');
+Route::middleware(['auth', 'permission:leads'])->put('/leads/{lead}', [LeadController::class, 'update'])
+    ->whereNumber('lead')
+    ->name('leads.update');
 
 Route::middleware(['auth', 'permission:imports'])->prefix('leads/imports')->name('leads.imports.')->group(function () {
     Route::get('/', [LeadImportController::class, 'index'])->name('index');

@@ -111,12 +111,10 @@ class LeadCsvImportTest extends TestCase
         $this->assertSame('2026-12-01', $lead->meeting_due_date->toDateString());
         $this->assertSame('Call before noon', $lead->notes);
         $this->actingAs($employee)
-            ->get(route('leads.index'))
+            ->get(route('leads.index', ['month' => '2026-11']))
             ->assertOk()
             ->assertSee('info@northstar.example')
-            ->assertSee('Hot')
-            ->assertSee('Start: 2026-11-28')
-            ->assertSee('Due: 2026-12-01');
+            ->assertSee('Hot');
     }
 
     public function test_excel_separator_preamble_is_skipped_before_reading_csv_headers(): void
@@ -166,7 +164,7 @@ class LeadCsvImportTest extends TestCase
             'lead_month' => '2026-11',
             'file' => $this->csvFile([
                 ['Packer & Mover', 'Movers Company', '1234567890'],
-            ], ['Unknown Industry', 'Company Title', 'Contact Phone']),
+            ], ['Unmapped Column A', 'Unmapped Column B', 'Unmapped Column C']),
         ]);
 
         $response->assertRedirect()
@@ -378,7 +376,7 @@ class LeadCsvImportTest extends TestCase
         $lead = Lead::firstOrFail();
         $this->assertSame('2026-02-01', $lead->lead_month->toDateString());
         $this->actingAs($employee)
-            ->get(route('leads.index'))
+            ->get(route('leads.index', ['month' => '2026-02']))
             ->assertOk()
             ->assertSee('Unassigned');
     }

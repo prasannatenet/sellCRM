@@ -61,6 +61,7 @@ class LeadCsvImportService
      */
     private const HEADER_FIELDS = [
         'data' => 'industry_type',
+        'datatype' => 'industry_type',
         'datatypeindustrytype' => 'industry_type',
         'datatypeindustry' => 'industry_type',
         'industrytype' => 'industry_type',
@@ -560,6 +561,13 @@ class LeadCsvImportService
 
         if (mb_strlen($businessName) > 255) {
             $errors[] = 'Business Name exceeds 255 characters.';
+        }
+
+        if (
+            $industryType === ''
+            && ($businessName !== '' || $normalizedPhone !== '' || $normalizedBusinessNumber !== '')
+        ) {
+            $errors[] = 'Industry Type is required for a lead with business details.';
         }
 
         if ($industryType !== '' && $industry === null) {

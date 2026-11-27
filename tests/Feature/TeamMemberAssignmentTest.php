@@ -63,6 +63,8 @@ class TeamMemberAssignmentTest extends TestCase
         $response = $this->actingAs($admin)->get(route('admin.teams.show', $team));
 
         $response->assertOk();
+        $response->assertSee('Available Employees');
+        $response->assertDontSee('Add Team Member');
         $response->assertSee('Unassigned Employee');
         $response->assertSee('Deleted Team Employee');
         $response->assertDontSee('Assigned Employee');
