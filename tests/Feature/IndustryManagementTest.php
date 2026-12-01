@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Data;
 use App\Models\Industry;
-use App\Models\Lead;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -134,7 +134,7 @@ class IndustryManagementTest extends TestCase
         $this->assertDatabaseHas('industries', ['id' => $industry->id, 'code' => 'MOVING']);
     }
 
-    public function test_super_admin_can_delete_an_industry_without_leads(): void
+    public function test_super_admin_can_delete_an_industry_without_data(): void
     {
         $admin = User::factory()->create([
             'role' => User::ROLE_SUPER_ADMIN,
@@ -148,16 +148,16 @@ class IndustryManagementTest extends TestCase
         $this->assertDatabaseMissing('industries', ['id' => $industry->id]);
     }
 
-    public function test_industry_with_leads_cannot_be_deleted(): void
+    public function test_industry_with_data_cannot_be_deleted(): void
     {
         $admin = User::factory()->create([
             'role' => User::ROLE_SUPER_ADMIN,
             'is_active' => true,
         ]);
         $industry = Industry::create(['name' => 'Moving Services', 'code' => 'MOVING']);
-        $lead = Lead::create([
+        $dataRecord = Data::create([
             'industry_id' => $industry->id,
-            'business_name' => 'Example Lead',
+            'business_name' => 'Example Data',
         ]);
 
         $response = $this->actingAs($admin)->delete(route('admin.industries.destroy', $industry));
@@ -165,6 +165,6 @@ class IndustryManagementTest extends TestCase
         $response->assertRedirect(route('admin.industries.index'));
         $response->assertSessionHasErrors('industry');
         $this->assertDatabaseHas('industries', ['id' => $industry->id]);
-        $this->assertDatabaseHas('leads', ['id' => $lead->id]);
+        $this->assertDatabaseHas('data', ['id' => $dataRecord->id]);
     }
 }

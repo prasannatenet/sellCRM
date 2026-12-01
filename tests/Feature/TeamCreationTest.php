@@ -46,8 +46,8 @@ class TeamCreationTest extends TestCase
         $response->assertOk();
         $response->assertSee('Eligible Employee');
         $response->assertSee('Regular Employee');
-        $response->assertSee('data-can-lead="true"', false);
-        $response->assertSee('data-can-lead="false"', false);
+        $response->assertSee('data-can-data="true"', false);
+        $response->assertSee('data-can-data="false"', false);
         $response->assertSee('name="employee_ids[]"', false);
         $response->assertSee('name="leader_id"', false);
     }

@@ -64,8 +64,8 @@ class EmployeeEditingTest extends TestCase
             'is_active' => true,
         ]);
         $permission = Permission::create([
-            'name' => 'Leads',
-            'slug' => 'leads',
+            'name' => 'Data',
+            'slug' => 'data',
             'group' => 'CRM',
         ]);
 

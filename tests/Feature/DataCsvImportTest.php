@@ -2,9 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\City;
+use App\Models\Country;
+use App\Models\Data;
 use App\Models\Industry;
-use App\Models\Lead;
 use App\Models\Permission;
+use App\Models\State;
 use App\Models\Team;
 use App\Models\TeamMember;
 use App\Models\User;
@@ -13,7 +16,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
-class LeadCsvImportTest extends TestCase
+class DataCsvImportTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -46,7 +49,7 @@ class LeadCsvImportTest extends TestCase
         '(F6) Facebook Page',
         '(F7) Instagram ID',
         '(F8) Email ID',
-        'Leads Type',
+        'Data Status',
         'Meeting (S) Date',
         'Meeting (D) Date',
         'Notes',
@@ -61,8 +64,9 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-11',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-11',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -86,6 +90,7 @@ class LeadCsvImportTest extends TestCase
 
         $previewResponse->assertOk()
             ->assertViewHas('preview.valid_count', 1)
+            ->assertSee('Import City, Import State (Import Country)')
             ->assertSee('North Star Movers')
             ->assertSee('info@northstar.example')
             ->assertSee('Hot')
@@ -93,28 +98,73 @@ class LeadCsvImportTest extends TestCase
             ->assertSee('2026-12-01')
             ->assertSee('Call before noon');
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $lead = Lead::where('business_name', 'North Star Movers')->firstOrFail();
-        $this->assertSame($industry->id, $lead->industry_id);
-        $this->assertSame('+91 98765 43210', $lead->phone_number);
-        $this->assertSame('020 1234', $lead->business_number);
-        $this->assertSame('Asha Patel', $lead->contact_name);
-        $this->assertSame('info@northstar.example', $lead->email);
-        $this->assertSame('Hot', $lead->lead_type);
-        $this->assertSame('https://linkedin.example/northstar', $lead->linkedin_url);
-        $this->assertSame('https://facebook.example/northstar', $lead->facebook);
-        $this->assertSame('https://instagram.example/northstar', $lead->instagram);
-        $this->assertSame('2026-11-28', $lead->meeting_start_date->toDateString());
-        $this->assertSame('2026-12-01', $lead->meeting_due_date->toDateString());
-        $this->assertSame('Call before noon', $lead->notes);
+        $dataRecord = Data::where('business_name', 'North Star Movers')->firstOrFail();
+        $this->assertSame($industry->id, $dataRecord->industry_id);
+        $this->assertSame($this->importCityId(), $dataRecord->city_id);
+        $this->assertSame('+91 98765 43210', $dataRecord->phone_number);
+        $this->assertSame('020 1234', $dataRecord->business_number);
+        $this->assertSame('Asha Patel', $dataRecord->contact_name);
+        $this->assertSame('info@northstar.example', $dataRecord->email);
+        $this->assertSame('Hot', $dataRecord->data_type);
+        $this->assertSame('https://linkedin.example/northstar', $dataRecord->linkedin_url);
+        $this->assertSame('https://facebook.example/northstar', $dataRecord->facebook);
+        $this->assertSame('https://instagram.example/northstar', $dataRecord->instagram);
+        $this->assertSame('2026-11-28', $dataRecord->meeting_start_date->toDateString());
+        $this->assertSame('2026-12-01', $dataRecord->meeting_due_date->toDateString());
+        $this->assertSame('Call before noon', $dataRecord->notes);
         $this->actingAs($employee)
-            ->get(route('leads.index', ['month' => '2026-11']))
+            ->get(route('data.index', [
+                'month' => '2026-11',
+                'industry' => $industry->id,
+                'city' => $this->importCityId(),
+            ]))
             ->assertOk()
             ->assertSee('info@northstar.example')
             ->assertSee('Hot');
+    }
+
+    public function test_legacy_leads_type_csv_header_still_maps_to_data_status(): void
+    {
+        Storage::fake('local');
+        $employee = $this->employeeWithImportPermission();
+        Industry::create([
+            'name' => 'Packer & Mover',
+            'code' => 'PACKER_MOVER',
+        ]);
+        $headers = self::REQUESTED_HEADERS;
+        $headers[array_search('Data Status', $headers, true)] = 'Leads Type';
+
+        $response = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-11',
+            'city_id' => $this->importCityId(),
+            'file' => $this->csvFile([
+                [
+                    'Packer & Mover',
+                    '2026-11-27',
+                    '1',
+                    'Legacy Header Business',
+                    '1234567890',
+                    '',
+                    'Asha Patel',
+                    '',
+                    '',
+                    '',
+                    '',
+                    'Qualified Leads',
+                    '',
+                    '',
+                    '',
+                ],
+            ], $headers),
+        ]);
+
+        $response->assertOk()
+            ->assertViewHas('preview.valid_count', 1)
+            ->assertSee('Qualified Leads');
     }
 
     public function test_excel_separator_preamble_is_skipped_before_reading_csv_headers(): void
@@ -126,8 +176,9 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-11',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-11',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -155,13 +206,14 @@ class LeadCsvImportTest extends TestCase
             ->assertSee('info@example.test');
     }
 
-    public function test_unrecognized_multi_column_headers_are_rejected_instead_of_showing_blank_leads(): void
+    public function test_unrecognized_multi_column_headers_are_rejected_instead_of_showing_blank_data(): void
     {
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
 
-        $response = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-11',
+        $response = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-11',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 ['Packer & Mover', 'Movers Company', '1234567890'],
             ], ['Unmapped Column A', 'Unmapped Column B', 'Unmapped Column C']),
@@ -171,7 +223,7 @@ class LeadCsvImportTest extends TestCase
             ->assertSessionHasErrors('file');
     }
 
-    public function test_employee_can_preview_and_import_leads_owned_by_the_uploader(): void
+    public function test_employee_can_preview_and_import_data_owned_by_the_uploader(): void
     {
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
@@ -179,8 +231,9 @@ class LeadCsvImportTest extends TestCase
             'name' => 'Packer & Mover',
             'code' => 'PACKER_MOVER',
         ]);
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-11',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-11',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -201,14 +254,14 @@ class LeadCsvImportTest extends TestCase
             ]),
         ]);
 
-        $previewResponse->assertOk()->assertViewIs('leads.import-preview');
+        $previewResponse->assertOk()->assertViewIs('data.import-preview');
         $previewResponse->assertViewHas('preview.valid_count', 1);
         $token = $previewResponse->viewData('token');
 
-        $response = $this->post(route('leads.imports.confirm'), ['token' => $token]);
+        $response = $this->post(route('data.imports.confirm'), ['token' => $token]);
 
-        $response->assertRedirect(route('leads.imports.index'));
-        $this->assertDatabaseHas('leads', [
+        $response->assertRedirect(route('data.imports.index'));
+        $this->assertDatabaseHas('data', [
             'owner_id' => $employee->id,
             'industry_id' => $industry->id,
             'business_name' => 'North Star Movers',
@@ -217,21 +270,25 @@ class LeadCsvImportTest extends TestCase
             'meeting_start' => '09:30:00',
             'meeting_end' => '10:30:00',
         ]);
-        $lead = Lead::where('business_name', 'North Star Movers')->firstOrFail();
-        $this->assertSame('2026-11-01', $lead->lead_month->toDateString());
-        $this->assertSame('2026-11-27', $lead->calling_date->toDateString());
-        $this->assertSame('2026-11-28', $lead->meeting_date->toDateString());
-        $this->assertSame(1, session('lead_import_result')['imported_count']);
+        $dataRecord = Data::where('business_name', 'North Star Movers')->firstOrFail();
+        $this->assertSame('2026-11-01', $dataRecord->data_month->toDateString());
+        $this->assertSame('2026-11-27', $dataRecord->calling_date->toDateString());
+        $this->assertSame('2026-11-28', $dataRecord->meeting_date->toDateString());
+        $this->assertSame(1, session('data_import_result')['imported_count']);
         $this->actingAs($employee)
-            ->get(route('leads.index', ['month' => '2026-11']))
+            ->get(route('data.index', [
+                'month' => '2026-11',
+                'industry' => $industry->id,
+                'city' => $this->importCityId(),
+            ]))
             ->assertOk()
             ->assertSee('North Star Movers');
-        $this->get(route('leads.index', ['month' => '2026-10']))
+        $this->get(route('data.index', ['month' => '2026-10']))
             ->assertOk()
             ->assertDontSee('North Star Movers');
     }
 
-    public function test_one_csv_assigns_each_lead_to_its_matching_industry(): void
+    public function test_one_csv_assigns_each_data_to_its_matching_industry(): void
     {
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
@@ -244,29 +301,30 @@ class LeadCsvImportTest extends TestCase
             'code' => 'TOUR_TRAVEL',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-07',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-07',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
-                ['Packer & Mover', '', '1', 'Mover Lead', '1230001', '', '', '', '', '', '', '', '', ''],
-                ['TOUR_TRAVEL', '', '2', 'Travel Lead', '1230002', '', '', '', '', '', '', '', '', ''],
+                ['Packer & Mover', '', '1', 'Mover Data', '1230001', '', '', '', '', '', '', '', '', ''],
+                ['TOUR_TRAVEL', '', '2', 'Travel Data', '1230002', '', '', '', '', '', '', '', '', ''],
             ]),
         ]);
 
         $previewResponse->assertOk()
             ->assertViewHas('preview.valid_count', 2)
-            ->assertSee('Mover Lead')
-            ->assertSee('Travel Lead');
+            ->assertSee('Mover Data')
+            ->assertSee('Travel Data');
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $this->assertDatabaseHas('leads', [
-            'business_name' => 'Mover Lead',
+        $this->assertDatabaseHas('data', [
+            'business_name' => 'Mover Data',
             'industry_id' => $movingIndustry->id,
         ]);
-        $this->assertDatabaseHas('leads', [
-            'business_name' => 'Travel Lead',
+        $this->assertDatabaseHas('data', [
+            'business_name' => 'Travel Data',
             'industry_id' => $travelIndustry->id,
         ]);
     }
@@ -279,19 +337,20 @@ class LeadCsvImportTest extends TestCase
             'name' => 'Tour and Travel',
             'code' => 'TOUR_TRAVEL',
         ]);
-        Lead::create([
+        Data::create([
             'owner_id' => $employee->id,
             'industry_id' => $industry->id,
-            'business_name' => 'Existing Lead',
+            'business_name' => 'Existing Data',
             'phone_number' => '555-0001',
             'phone_number_normalized' => '5550001',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-01',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-01',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 ['Tour and Travel', '', '1', 'Existing Match', '7770001', '5550001', '', '', '', '', '', '', '', ''],
-                ['TOUR_TRAVEL', '', '2', 'New Travel Lead', '7770002', '8880002', '', '', '', '', '', '', '', ''],
+                ['TOUR_TRAVEL', '', '2', 'New Travel Data', '7770002', '8880002', '', '', '', '', '', '', '', ''],
                 ['Tour and Travel', '', '3', 'CSV Duplicate', '8880002', '9990003', '', '', '', '', '', '', '', ''],
             ]),
         ]);
@@ -300,19 +359,19 @@ class LeadCsvImportTest extends TestCase
             ->assertViewHas('preview.duplicate_count', 2)
             ->assertViewHas('preview.valid_count', 1);
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $this->assertDatabaseCount('leads', 2);
-        $this->assertDatabaseHas('leads', [
-            'business_name' => 'New Travel Lead',
+        $this->assertDatabaseCount('data', 2);
+        $this->assertDatabaseHas('data', [
+            'business_name' => 'New Travel Data',
             'owner_id' => $employee->id,
             'industry_id' => $industry->id,
         ]);
-        $lead = Lead::where('business_name', 'New Travel Lead')->firstOrFail();
-        $this->assertSame('2026-01-01', $lead->lead_month->toDateString());
-        $this->assertDatabaseMissing('leads', ['business_name' => 'CSV Duplicate']);
+        $dataRecord = Data::where('business_name', 'New Travel Data')->firstOrFail();
+        $this->assertSame('2026-01-01', $dataRecord->data_month->toDateString());
+        $this->assertDatabaseMissing('data', ['business_name' => 'CSV Duplicate']);
     }
 
     public function test_rows_with_unknown_industries_are_reported_and_not_imported(): void
@@ -324,10 +383,11 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-03',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-03',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
-                ['Unknown Industry', '', '1', 'Unmatched Lead', '1234567', '', '', '', '', '', '', '', '', ''],
+                ['Unknown Industry', '', '1', 'Unmatched Data', '1234567', '', '', '', '', '', '', '', '', ''],
             ]),
         ]);
 
@@ -335,14 +395,14 @@ class LeadCsvImportTest extends TestCase
             ->assertViewHas('preview.invalid_count', 1)
             ->assertSee('does not match an admin-created industry name or code');
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $this->assertDatabaseCount('leads', 0);
+        $this->assertDatabaseCount('data', 0);
     }
 
-    public function test_row_with_empty_lead_fields_is_imported_using_selected_industry_and_month(): void
+    public function test_row_with_empty_data_fields_is_imported_using_selected_industry_and_month(): void
     {
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
@@ -351,8 +411,9 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-02',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-02',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 ['', '', '1', '', '', '', '', '', '', '', '', '', '', ''],
             ]),
@@ -362,21 +423,21 @@ class LeadCsvImportTest extends TestCase
             ->assertViewHas('preview.valid_count', 1)
             ->assertViewHas('preview.invalid_count', 0);
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $this->assertDatabaseHas('leads', [
+        $this->assertDatabaseHas('data', [
             'owner_id' => $employee->id,
             'industry_id' => null,
             'business_name' => '',
             'phone_number_normalized' => null,
             'business_number_normalized' => null,
         ]);
-        $lead = Lead::firstOrFail();
-        $this->assertSame('2026-02-01', $lead->lead_month->toDateString());
+        $dataRecord = Data::firstOrFail();
+        $this->assertSame('2026-02-01', $dataRecord->data_month->toDateString());
         $this->actingAs($employee)
-            ->get(route('leads.index', ['month' => '2026-02']))
+            ->get(route('data.index', ['month' => '2026-02']))
             ->assertOk()
             ->assertSee('Unassigned');
     }
@@ -386,8 +447,9 @@ class LeadCsvImportTest extends TestCase
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-04',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-04',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([['1']], ['Legacy Row']),
         ]);
 
@@ -395,11 +457,11 @@ class LeadCsvImportTest extends TestCase
             ->assertViewHas('preview.valid_count', 1)
             ->assertViewHas('preview.invalid_count', 0);
 
-        $this->post(route('leads.imports.confirm'), [
+        $this->post(route('data.imports.confirm'), [
             'token' => $previewResponse->viewData('token'),
-        ])->assertRedirect(route('leads.imports.index'));
+        ])->assertRedirect(route('data.imports.index'));
 
-        $this->assertDatabaseHas('leads', [
+        $this->assertDatabaseHas('data', [
             'owner_id' => $employee->id,
             'industry_id' => null,
             'business_name' => '',
@@ -417,8 +479,9 @@ class LeadCsvImportTest extends TestCase
         $headers = self::HEADERS;
         $headers[5] = 'Mobile Number';
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-05',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-05',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -454,8 +517,9 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-06',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-06',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -491,8 +555,9 @@ class LeadCsvImportTest extends TestCase
             'code' => 'PACKER_MOVER',
         ]);
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-06',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-06',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     'Packer & Mover',
@@ -529,14 +594,15 @@ class LeadCsvImportTest extends TestCase
         Storage::fake('local');
         $employee = $this->employeeWithImportPermission();
 
-        $previewResponse = $this->actingAs($employee)->post(route('leads.imports.preview'), [
-            'lead_month' => '2026-06',
+        $previewResponse = $this->actingAs($employee)->post(route('data.imports.preview'), [
+            'data_month' => '2026-06',
+            'city_id' => $this->importCityId(),
             'file' => $this->csvFile([
                 [
                     '',
                     '',
                     '1',
-                    'Invalid Date Lead',
+                    'Invalid Date Data',
                     '',
                     '',
                     '',
@@ -558,15 +624,34 @@ class LeadCsvImportTest extends TestCase
             ->assertSee('Meeting (S) Date is invalid.');
     }
 
-    public function test_import_form_does_not_ask_for_one_industry_for_the_whole_csv(): void
+    public function test_import_form_requires_a_city_selection_outside_the_csv(): void
     {
         $employee = $this->employeeWithImportPermission();
 
         $this->actingAs($employee)
-            ->get(route('leads.imports.index'))
+            ->get(route('data.imports.index'))
             ->assertOk()
             ->assertDontSee('Select an industry')
+            ->assertSee('Select a city')
             ->assertSee('Industry Type');
+    }
+
+    public function test_import_cannot_be_previewed_without_selecting_a_city(): void
+    {
+        Storage::fake('local');
+        $employee = $this->employeeWithImportPermission();
+
+        $this->actingAs($employee)
+            ->post(route('data.imports.preview'), [
+                'data_month' => '2026-11',
+                'file' => $this->csvFile([
+                    ['Packer & Mover', '', '1', 'City Required Data', '1234567890'],
+                ]),
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('city_id');
+
+        $this->assertDatabaseCount('data', 0);
     }
 
     public function test_employee_without_import_permission_cannot_upload_csv(): void
@@ -577,7 +662,7 @@ class LeadCsvImportTest extends TestCase
         ]);
 
         $this->actingAs($employee)
-            ->get(route('leads.imports.index'))
+            ->get(route('data.imports.index'))
             ->assertForbidden();
     }
 
@@ -586,6 +671,15 @@ class LeadCsvImportTest extends TestCase
         $employee = User::factory()->create([
             'role' => User::ROLE_EMPLOYEE,
             'is_active' => true,
+        ]);
+        $country = Country::create(['name' => 'Import Country']);
+        $state = State::create([
+            'country_id' => $country->id,
+            'name' => 'Import State',
+        ]);
+        City::create([
+            'state_id' => $state->id,
+            'name' => 'Import City',
         ]);
         $team = Team::create([
             'name' => 'Import Team',
@@ -597,7 +691,7 @@ class LeadCsvImportTest extends TestCase
             'user_id' => $employee->id,
             'is_active' => true,
         ]);
-        foreach (['imports' => 'Lead Imports', 'leads' => 'Leads'] as $slug => $name) {
+        foreach (['imports' => 'Data Imports', 'data' => 'Data'] as $slug => $name) {
             $permission = Permission::create([
                 'name' => $name,
                 'slug' => $slug,
@@ -607,6 +701,11 @@ class LeadCsvImportTest extends TestCase
         }
 
         return $employee;
+    }
+
+    private function importCityId(): int
+    {
+        return (int) City::query()->where('name', 'Import City')->value('id');
     }
 
     /**
@@ -637,6 +736,6 @@ class LeadCsvImportTest extends TestCase
         $contents = stream_get_contents($stream);
         fclose($stream);
 
-        return UploadedFile::fake()->createWithContent('leads.csv', $contents);
+        return UploadedFile::fake()->createWithContent('data.csv', $contents);
     }
 }

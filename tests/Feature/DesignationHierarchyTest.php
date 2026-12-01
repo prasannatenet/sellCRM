@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Designation;
+use App\Models\Permission;
+use App\Models\Team;
+use App\Models\TeamMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -51,6 +54,157 @@ class DesignationHierarchyTest extends TestCase
             'parent_id' => $parent->id,
             'sort_order' => 10,
             'handles_team' => true,
+        ]);
+    }
+
+    public function test_super_admin_can_assign_exact_tab_permissions_to_a_designation(): void
+    {
+        $this->seed();
+        $admin = User::where('email', 'admin@crm.local')->firstOrFail();
+        $dataPermission = Permission::where('slug', 'data')->firstOrFail();
+        $dashboardPermission = Permission::where('slug', 'dashboard')->firstOrFail();
+
+        $response = $this->actingAs($admin)
+            ->get(route('admin.designations.index'))
+            ->assertOk()
+            ->assertSee('name="permission_ids[]"', false)
+            ->assertSee('Select all')
+            ->assertSee('Clear all');
+
+        foreach ([
+            'Dashboard',
+            'Data',
+            'Follow-ups',
+            'Calls',
+            'Teams',
+            'Employees',
+            'Data Imports',
+            'Data Distribution',
+            'Reports',
+            'Live Activity',
+            'Notifications',
+            'Settings',
+            'Audit Logs',
+        ] as $permissionName) {
+            $response->assertSeeText($permissionName);
+        }
+
+        $this->post(route('admin.designations.store'), [
+            'name' => 'Regional Lead',
+            'code' => 'RL',
+            'permission_ids' => [$dataPermission->id],
+        ])->assertRedirect(route('admin.designations.index'));
+
+        $designation = Designation::where('code', 'RL')->firstOrFail();
+        $this->assertDatabaseHas('designations', [
+            'id' => $designation->id,
+            'permissions_configured' => true,
+        ]);
+        $this->assertDatabaseHas('designation_permissions', [
+            'designation_id' => $designation->id,
+            'permission_id' => $dataPermission->id,
+        ]);
+        $this->assertDatabaseMissing('designation_permissions', [
+            'designation_id' => $designation->id,
+            'permission_id' => $dashboardPermission->id,
+        ]);
+    }
+
+    public function test_designation_data_permission_accepts_the_legacy_leads_slug(): void
+    {
+        $leadsPermission = Permission::create(['name' => 'Leads', 'slug' => 'leads', 'group' => 'CRM']);
+        Permission::create(['name' => 'Lead Imports', 'slug' => 'imports', 'group' => 'Administration']);
+        Permission::create(['name' => 'Lead Distribution', 'slug' => 'distribution', 'group' => 'Administration']);
+        $designation = Designation::create([
+            'name' => 'Data Specialist',
+            'permissions_configured' => true,
+            'is_active' => true,
+        ]);
+        $designation->permissions()->sync([$leadsPermission->id]);
+        $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN, 'is_active' => true]);
+        $employee = User::factory()->create([
+            'role' => User::ROLE_EMPLOYEE,
+            'designation_id' => $designation->id,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.designations.index'))
+            ->assertOk()
+            ->assertSeeText('Data')
+            ->assertSeeText('Data Imports')
+            ->assertSeeText('Data Distribution')
+            ->assertDontSeeText('Leads')
+            ->assertDontSeeText('Lead Imports')
+            ->assertDontSeeText('Lead Distribution');
+
+        $this->actingAs($employee)
+            ->get(route('data.index'))
+            ->assertOk();
+    }
+
+    public function test_configured_designation_permissions_override_team_permissions_and_limit_dashboard_access(): void
+    {
+        $dataPermission = Permission::create(['name' => 'Data', 'slug' => 'data', 'group' => 'CRM']);
+        $dashboardPermission = Permission::create(['name' => 'Dashboard', 'slug' => 'dashboard', 'group' => 'Core']);
+        $designation = Designation::create([
+            'name' => 'Data Specialist',
+            'permissions_configured' => true,
+            'is_active' => true,
+        ]);
+        $designation->permissions()->sync([$dataPermission->id]);
+        $team = Team::create(['name' => 'North Sales', 'code' => 'NORTH', 'is_active' => true]);
+        $employee = User::factory()->create([
+            'role' => User::ROLE_EMPLOYEE,
+            'designation_id' => $designation->id,
+            'is_active' => true,
+        ]);
+        $membership = TeamMember::create([
+            'team_id' => $team->id,
+            'user_id' => $employee->id,
+            'is_active' => true,
+        ]);
+        $membership->permissions()->sync([$dashboardPermission->id]);
+
+        $this->actingAs($employee)
+            ->get(route('data.index'))
+            ->assertOk();
+
+        $this->get(route('dashboard'))->assertForbidden();
+    }
+
+    public function test_updating_a_designation_replaces_its_permissions_exactly(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN, 'is_active' => true]);
+        $dataPermission = Permission::create(['name' => 'Data', 'slug' => 'data', 'group' => 'CRM']);
+        $dashboardPermission = Permission::create(['name' => 'Dashboard', 'slug' => 'dashboard', 'group' => 'Core']);
+        $designation = Designation::create([
+            'name' => 'Sales Specialist',
+            'code' => 'SS',
+            'is_active' => true,
+        ]);
+        $designation->permissions()->sync([$dashboardPermission->id]);
+
+        $this->actingAs($admin)
+            ->put(route('admin.designations.update', $designation), [
+                'name' => 'Sales Specialist',
+                'code' => 'SS',
+                'parent_id' => null,
+                'permission_ids' => [$dataPermission->id],
+            ])
+            ->assertRedirect(route('admin.designations.index'));
+
+        $this->assertDatabaseHas('designations', [
+            'id' => $designation->id,
+            'permissions_configured' => true,
+        ]);
+        $this->assertDatabaseHas('designation_permissions', [
+            'designation_id' => $designation->id,
+            'permission_id' => $dataPermission->id,
+        ]);
+        $this->assertDatabaseMissing('designation_permissions', [
+            'designation_id' => $designation->id,
+            'permission_id' => $dashboardPermission->id,
         ]);
     }
 

@@ -9,7 +9,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-class LeadLocationManagementTest extends TestCase
+class DataLocationManagementTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -85,7 +85,7 @@ class LeadLocationManagementTest extends TestCase
         $this->assertDatabaseCount('cities', 1);
     }
 
-    public function test_employee_cannot_manage_lead_locations(): void
+    public function test_employee_cannot_manage_data_locations(): void
     {
         $employee = User::factory()->create([
             'role' => User::ROLE_EMPLOYEE,
