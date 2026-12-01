@@ -5,28 +5,153 @@ use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\IndustryController;
 use App\Http\Controllers\Admin\LocationController;
 use App\Http\Controllers\Admin\TeamController;
-use App\Http\Controllers\LeadController;
-use App\Http\Controllers\LeadImportController;
+use App\Http\Controllers\CallsController;
+use App\Http\Controllers\DataAllocationController;
+use App\Http\Controllers\DataController;
+use App\Http\Controllers\DataCallLogController;
+use App\Http\Controllers\DataDistributionController;
+use App\Http\Controllers\DataImportController;
+use App\Http\Controllers\DataNoteController;
+use App\Http\Controllers\EmployeeActivityController;
+use App\Http\Controllers\MyTeamController;
+use App\Http\Controllers\MyLeadsController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReportsController;
+use App\Models\Data;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
+    return redirect()->route('login');
 });
 
 Route::get('/dashboard', function () {
     $user = auth()->user();
+    $hasConfiguredDesignation = $user->designationRecord?->permissions_configured ?? false;
+    if ($hasConfiguredDesignation) {
+        abort_unless($user->hasPermission('dashboard'), 403);
+    }
 
     if ($user->isSuperAdmin()) {
         return view('admin.dashboard');
     }
 
     if ($user->isTeamLeader()) {
-        return view('dashboards.team-leader');
+        $canViewTeamWorkspace = ! $hasConfiguredDesignation || $user->hasPermission('teams');
+        $activeTeamMembers = fn ($query) => $query
+            ->where('is_active', true)
+            ->where('user_id', '<>', $user->id)
+            ->whereHas('user', fn ($userQuery) => $userQuery->where('is_active', true));
+        $teams = collect();
+        $members = collect();
+
+        if ($canViewTeamWorkspace) {
+            $teams = $user->ledTeamsWithActiveMembers()
+                ->with([
+                    'members' => fn ($query) => $activeTeamMembers($query)
+                        ->with('user:id,name,designation,is_active'),
+                ])
+                ->withCount([
+                    'members as active_team_members_count' => $activeTeamMembers,
+                ])
+                ->get();
+            $members = $teams->flatMap(fn ($team) => $team->members->pluck('user'))
+                ->filter()
+                ->unique('id')
+                ->values();
+        }
+
+        $canViewData = $user->hasPermission('data');
+        $myDataCount = null;
+        $myRecentData = collect();
+
+        if ($canViewData) {
+            $myDataQuery = Data::query()->visibleTo($user)->where(function ($query) use ($user) {
+                $query->where('owner_id', $user->getKey())
+                    ->orWhereHas('allocatedTeam', fn ($team) => $team->where('is_active', true)->where(function ($team) use ($user) {
+                        $team->where('leader_id', $user->getKey())->orWhereHas('members', fn ($members) => $members
+                            ->where('user_id', $user->getKey())->where('is_active', true));
+                    }));
+            });
+            $myDataCount = (clone $myDataQuery)->count();
+            $myRecentData = $myDataQuery
+                ->with('industry')
+                ->orderByDesc('updated_at')
+                ->orderByDesc('id')
+                ->take(4)
+                ->get();
+        }
+
+        return view('dashboards.team-leader', [
+            'teams' => $teams,
+            'members' => $members,
+            'canViewTeamWorkspace' => $canViewTeamWorkspace,
+            'canViewData' => $canViewData,
+            'myDataCount' => $myDataCount,
+            'myRecentData' => $myRecentData,
+        ]);
     }
 
-    return view('dashboards.employee');
+    $canViewData = $user->hasPermission('data');
+    $myDataQuery = Data::query()->visibleTo($user)->where(function ($query) use ($user) {
+        $query->where('owner_id', $user->getKey())
+            ->orWhereHas('allocatedTeam', fn ($team) => $team->where('is_active', true)->where(function ($team) use ($user) {
+                $team->where('leader_id', $user->getKey())->orWhereHas('members', fn ($members) => $members
+                    ->where('user_id', $user->getKey())->where('is_active', true));
+            }));
+    });
+    $myData = $canViewData ? (clone $myDataQuery)->count() : null;
+    $myDataThisMonth = $canViewData
+        ? (clone $myDataQuery)->whereBetween('created_at', [now()->startOfMonth(), now()->endOfMonth()])->count()
+        : null;
+    $myRecentData = $canViewData
+        ? (clone $myDataQuery)
+            ->with('industry')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->take(5)
+            ->get()
+        : collect();
+    $myStatuses = $canViewData
+        ? (clone $myDataQuery)
+            ->selectRaw('data_type, COUNT(*) as total')
+            ->whereNotNull('data_type')
+            ->groupBy('data_type')
+            ->orderByDesc('total')
+            ->take(4)
+            ->get()
+        : collect();
+
+    return view('dashboards.employee', [
+        'canViewData' => $canViewData,
+        'myData' => $myData,
+        'myDataThisMonth' => $myDataThisMonth,
+        'myRecentData' => $myRecentData,
+        'myStatuses' => $myStatuses,
+        'myStatusTotal' => max(1, $myStatuses->sum('total')),
+    ]);
 })->middleware(['auth'])->name('dashboard');
+
+Route::middleware('auth')->get('/my-team', [MyTeamController::class, 'index'])
+    ->name('my-team.index');
+Route::middleware('auth')->group(function (): void {
+    Route::get('/my-leads', [MyLeadsController::class, 'index'])->name('my-leads.index');
+    Route::post('/my-leads/share', [MyLeadsController::class, 'share'])->name('my-leads.share');
+});
+
+Route::middleware('auth')->group(function (): void {
+    Route::get('/my-activity', [EmployeeActivityController::class, 'mine'])->name('my-activity');
+    Route::post('/employee-activity/heartbeat', [EmployeeActivityController::class, 'heartbeat'])->name('employee-activity.heartbeat');
+    Route::post('/employee-activity/state', [EmployeeActivityController::class, 'state'])->name('employee-activity.state');
+    Route::get('/live-activity', [EmployeeActivityController::class, 'index'])->name('live-activity.index');
+    Route::get('/live-activity/snapshot', [EmployeeActivityController::class, 'snapshot'])->name('live-activity.snapshot');
+    Route::get('/live-activity/employees/{employee}', [EmployeeActivityController::class, 'employee'])->whereNumber('employee')->name('live-activity.employee');
+});
+
+Route::middleware('auth')->get('/reports', [ReportsController::class, 'index'])->name('reports.index');
+
+Route::middleware(['auth', 'permission:calls'])->get('/calls', [CallsController::class, 'index'])
+    ->name('calls.index');
 
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -34,24 +159,59 @@ Route::middleware('auth')->group(function () {
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 });
 
-Route::middleware(['auth', 'permission:leads'])->get('/leads', [LeadController::class, 'index'])
-    ->name('leads.index');
-Route::middleware(['auth', 'permission:leads'])->get('/leads/{lead}', [LeadController::class, 'show'])
-    ->whereNumber('lead')
-    ->name('leads.show');
-Route::middleware(['auth', 'permission:leads'])->get('/leads/{lead}/edit', [LeadController::class, 'edit'])
-    ->whereNumber('lead')
-    ->name('leads.edit');
-Route::middleware(['auth', 'permission:leads'])->put('/leads/{lead}', [LeadController::class, 'update'])
-    ->whereNumber('lead')
-    ->name('leads.update');
+Route::middleware(['auth', 'permission:data'])->get('/data', [DataController::class, 'index'])
+    ->name('data.index');
+Route::middleware('auth')->post('/data/{data}/call-logs', [DataCallLogController::class, 'store'])
+    ->whereNumber('data')->name('data.call-logs.store');
+Route::middleware('auth')->patch('/data/call-logs/{callLog}/details', [DataCallLogController::class, 'updateDetails'])
+    ->whereNumber('callLog')->name('data.call-logs.details');
+Route::middleware(['auth', 'permission:data', 'permission:distribution'])->get('/data/distribution/allocations', [DataAllocationController::class, 'index'])
+    ->name('data.distribution.allocations');
+Route::middleware(['auth', 'permission:distribution'])->get('/data/distribution', [DataDistributionController::class, 'create'])
+    ->name('data.distribution.create');
+Route::middleware(['auth', 'permission:distribution'])->post('/data/distribution/preview', [DataDistributionController::class, 'preview'])
+    ->name('data.distribution.preview');
+Route::middleware(['auth', 'permission:distribution'])->post('/data/distribution', [DataDistributionController::class, 'store'])
+    ->name('data.distribution.store');
+Route::middleware('auth')->patch('/data/{data}/data-type', [DataController::class, 'updateDataType'])
+    ->whereNumber('data')
+    ->name('data.data-type.update');
+Route::middleware(['auth', 'permission:data'])->post('/data/{data}/notes', [DataNoteController::class, 'store'])
+    ->whereNumber('data')->name('data.notes.store');
+Route::middleware(['auth', 'permission:data'])->get('/data/import-sample', [DataImportController::class, 'sample'])
+    ->name('data.imports.sample');
+Route::middleware(['auth', 'permission:data'])->get('/data/{data}', [DataController::class, 'show'])
+    ->whereNumber('data')
+    ->name('data.show');
+Route::middleware(['auth', 'permission:data'])->get('/data/{data}/edit', [DataController::class, 'edit'])
+    ->whereNumber('data')
+    ->name('data.edit');
+Route::middleware(['auth', 'permission:data'])->put('/data/{data}', [DataController::class, 'update'])
+    ->whereNumber('data')
+    ->name('data.update');
 
-Route::middleware(['auth', 'permission:imports'])->prefix('leads/imports')->name('leads.imports.')->group(function () {
-    Route::get('/', [LeadImportController::class, 'index'])->name('index');
-    Route::post('/preview', [LeadImportController::class, 'preview'])->name('preview');
-    Route::post('/confirm', [LeadImportController::class, 'confirm'])->name('confirm');
-    Route::post('/cancel', [LeadImportController::class, 'cancel'])->name('cancel');
+Route::middleware(['auth', 'permission:imports'])->prefix('data/imports')->name('data.imports.')->group(function () {
+    Route::get('/', [DataImportController::class, 'index'])->name('index');
+    Route::post('/preview', [DataImportController::class, 'preview'])->name('preview');
+    Route::post('/confirm', [DataImportController::class, 'confirm'])->name('confirm');
+    Route::post('/cancel', [DataImportController::class, 'cancel'])->name('cancel');
 });
+
+Route::get('/leads/imports', fn (Request $request) => redirect()->route(
+    'data.imports.index',
+    $request->query(),
+    301,
+));
+Route::get('/leads/import-sample', fn (Request $request) => redirect()->route(
+    'data.imports.sample',
+    $request->query(),
+    301,
+));
+Route::get('/leads/{lead}/edit', fn (int $lead) => redirect()->route('data.edit', $lead, 301))
+    ->whereNumber('lead');
+Route::get('/leads/{lead}', fn (int $lead) => redirect()->route('data.show', $lead, 301))
+    ->whereNumber('lead');
+Route::get('/leads', fn (Request $request) => redirect()->route('data.index', $request->query(), 301));
 
 Route::middleware(['auth', 'permission:teams'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/teams', [TeamController::class, 'index'])->name('teams.index');

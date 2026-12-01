@@ -20,20 +20,7 @@
                     <div class="col-md-6"><label class="form-label">Temporary Password <span class="text-danger">*</span></label><input type="password" class="form-control" name="password" minlength="8" required></div>
                     <div class="col-md-6"><label class="form-label">Confirm Password <span class="text-danger">*</span></label><input type="password" class="form-control" name="password_confirmation" minlength="8" required></div>
                 </div>
-                <hr class="my-4">
-                <h3 class="h6 mb-3">Permitted Tabs</h3>
-                <div class="permission-group">
-                    <div class="row g-2">
-                        @foreach($permissions as $permission)
-                            <div class="col-md-4">
-                                <label class="form-check">
-                                    <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}" {{ in_array($permission->id, old('permission_ids', [])) ? 'checked' : '' }}>
-                                    <span class="form-check-label">{{ $permission->name }}</span>
-                                </label>
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
+                <div class="form-text mt-3">Tab access is managed through the selected designation.</div>
                 <div class="d-flex justify-content-end gap-2 mt-4">
                     <a href="{{ route('admin.employees.index') }}" class="btn btn-light">Cancel</a>
                     <button class="btn btn-primary">Create Employee</button>

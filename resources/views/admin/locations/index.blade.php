@@ -1,11 +1,11 @@
 @extends('layouts.crm')
-@section('title', 'Lead Locations')
+@section('title', 'Data Locations')
 @section('content')
 @if($errors->any())
     <div class="alert alert-danger"><ul class="mb-0">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
 @endif
 <div class="mb-4">
-    <h2 class="h4 mb-1">Lead Locations</h2>
+    <h2 class="h4 mb-1">Data Locations</h2>
     <p class="text-secondary mb-0">Create countries first, then add their states and cities.</p>
 </div>
 <div class="row g-4 mb-4">

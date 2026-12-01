@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Designation extends Model
@@ -16,6 +17,7 @@ class Designation extends Model
         'description',
         'is_active',
         'handles_team',
+        'permissions_configured',
     ];
 
     protected function casts(): array
@@ -24,6 +26,7 @@ class Designation extends Model
             'sort_order' => 'integer',
             'is_active' => 'boolean',
             'handles_team' => 'boolean',
+            'permissions_configured' => 'boolean',
         ];
     }
 
@@ -43,5 +46,11 @@ class Designation extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function permissions(): BelongsToMany
+    {
+        return $this->belongsToMany(Permission::class, 'designation_permissions')
+            ->withTimestamps();
     }
 }

@@ -35,6 +35,34 @@
                         <label class="form-check-label" for="handles-team-{{ $designation->id }}">This designation can handle teams</label>
                     </div>
                 </div>
+                <div class="col-12">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label class="form-label mb-0">Permitted Tabs</label>
+                        <div class="btn-group btn-group-sm">
+                            <button class="btn btn-outline-secondary" type="button" data-permission-action="select">Select all</button>
+                            <button class="btn btn-outline-secondary" type="button" data-permission-action="clear">Clear all</button>
+                        </div>
+                    </div>
+                    <div class="form-text mb-2">Exact permissions for users assigned to this designation; parent permissions are not inherited.</div>
+                    <div class="permission-group">
+                        <div class="row g-2">
+                            @foreach($permissions as $permission)
+                                <div class="col-md-6">
+                                    <label class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}" @checked($designation->permissions->contains('id', $permission->id))>
+                                        <span class="form-check-label">{{ match ($permission->slug) {
+                                            'leads' => 'Data',
+                                            'imports' => 'Data Imports',
+                                            'distribution' => 'Data Distribution',
+                                            default => $permission->name,
+                                        } }}</span>
+                                        <small class="d-block text-secondary">{{ $permission->group }}</small>
+                                    </label>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
                 <div class="col-12"><label class="form-label">Description</label><textarea class="form-control form-control-sm" name="description" rows="2">{{ $designation->description }}</textarea></div>
             </div>
             <div class="d-flex justify-content-between mt-3">

@@ -20,6 +20,34 @@
                     <input class="form-check-input" type="checkbox" name="handles_team" id="handles_team" value="1" {{ old('handles_team') ? 'checked' : '' }}>
                     <label class="form-check-label" for="handles_team">This designation can handle teams</label>
                 </div>
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label class="form-label mb-0">Permitted Tabs</label>
+                        <div class="btn-group btn-group-sm">
+                            <button class="btn btn-outline-secondary" type="button" data-permission-action="select">Select all</button>
+                            <button class="btn btn-outline-secondary" type="button" data-permission-action="clear">Clear all</button>
+                        </div>
+                    </div>
+                    <div class="form-text mb-2">These are the exact permissions granted to users assigned to this designation. Permissions are not inherited from parent designations.</div>
+                    <div class="permission-group">
+                        <div class="row g-2">
+                            @foreach($permissions as $permission)
+                                <div class="col-md-6">
+                                    <label class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}" @checked(in_array((string) $permission->id, array_map('strval', (array) old('permission_ids', [])), true))>
+                                        <span class="form-check-label">{{ match ($permission->slug) {
+                                            'leads' => 'Data',
+                                            'imports' => 'Data Imports',
+                                            'distribution' => 'Data Distribution',
+                                            default => $permission->name,
+                                        } }}</span>
+                                        <small class="d-block text-secondary">{{ $permission->group }}</small>
+                                    </label>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
                 <div class="mb-3"><label class="form-label">Description <span class="text-secondary">(optional)</span></label><textarea class="form-control" name="description" rows="3">{{ old('description') }}</textarea></div>
                 <button class="btn btn-primary w-100">Add to Hierarchy</button>
             </form>
@@ -42,4 +70,19 @@
         </div>
     </div>
 </div>
+<script>
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-permission-action]');
+
+        if (!button) {
+            return;
+        }
+
+        const shouldSelect = button.dataset.permissionAction === 'select';
+
+        button.closest('form').querySelectorAll('input[name="permission_ids[]"]').forEach(function (permission) {
+            permission.checked = shouldSelect;
+        });
+    });
+</script>
 @endsection

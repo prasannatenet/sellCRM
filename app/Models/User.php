@@ -6,6 +6,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -86,14 +87,41 @@ class User extends Authenticatable
         return $this->hasMany(TeamMember::class);
     }
 
+    public function activitySessions(): HasMany
+    {
+        return $this->hasMany(EmployeeActivitySession::class);
+    }
+
+    public function scopeUnassignedEmployees(Builder $query): Builder
+    {
+        return $query
+            ->where('role', self::ROLE_EMPLOYEE)
+            ->where('is_active', true)
+            ->whereDoesntHave('teamMemberships', fn (Builder $membershipQuery) => $membershipQuery
+                ->where('is_active', true)
+                ->whereHas('team', fn (Builder $teamQuery) => $teamQuery->where('is_active', true)));
+    }
+
     public function ledTeams(): HasMany
     {
         return $this->hasMany(Team::class, 'leader_id');
     }
 
-    public function designation(): BelongsTo
+    public function ledTeamsWithActiveMembers(): HasMany
     {
-        return $this->belongsTo(Designation::class);
+        return $this->ledTeams()
+            ->where('is_active', true)
+            ->whereHas('members', function (Builder $query): void {
+                $query
+                    ->where('is_active', true)
+                    ->where('user_id', '<>', $this->getKey())
+                    ->whereHas('user', fn (Builder $userQuery) => $userQuery->where('is_active', true));
+            });
+    }
+
+    public function designationRecord(): BelongsTo
+    {
+        return $this->belongsTo(Designation::class, 'designation_id');
     }
 
     public function hasPermission(string $permission): bool
@@ -102,9 +130,32 @@ class User extends Authenticatable
             return true;
         }
 
+        $permissionSlugs = $permission === 'data' ? ['data', 'leads'] : [$permission];
+        $designation = $this->designationRecord;
+        if ($designation?->permissions_configured) {
+            return $designation->permissions()
+                ->whereIn('slug', $permissionSlugs)
+                ->exists();
+        }
+
+        if ($permission === 'data' && $this->isTeamLeader()) {
+            return true;
+        }
+
+        if ($permission === 'distribution' && $this->isTeamLeader()) {
+            return $this->ledTeams()
+                ->where('is_active', true)
+                ->whereHas('members', fn (Builder $memberQuery) => $memberQuery
+                    ->where('is_active', true)
+                    ->whereHas('user', fn (Builder $userQuery) => $userQuery
+                        ->where('role', self::ROLE_EMPLOYEE)
+                        ->where('is_active', true)))
+                ->exists();
+        }
+
         return $this->teamMemberships()
             ->where('is_active', true)
-            ->whereHas('permissions', fn ($query) => $query->where('slug', $permission))
+            ->whereHas('permissions', fn ($query) => $query->whereIn('slug', $permissionSlugs))
             ->exists();
     }
 }

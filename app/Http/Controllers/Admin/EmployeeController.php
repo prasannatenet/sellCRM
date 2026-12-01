@@ -23,10 +23,21 @@ class EmployeeController extends Controller
         abort_unless(auth()->user()->isSuperAdmin(), 403);
 
         $employees = User::query()
-            ->where('role', User::ROLE_EMPLOYEE)
+            ->whereNotIn('role', [User::ROLE_SUPER_ADMIN, 'admin', 'head'])
+            ->where(function ($query): void {
+                $query->whereNull('designation')
+                    ->orWhere(function ($query): void {
+                        $query->whereRaw('LOWER(designation) NOT LIKE ?', ['%admin%'])
+                            ->whereRaw('LOWER(designation) NOT LIKE ?', ['%head%']);
+                    });
+            })
+            ->whereDoesntHave('designationRecord', fn ($designation) => $designation
+                ->whereRaw('LOWER(name) LIKE ?', ['%admin%'])
+                ->orWhereRaw('LOWER(name) LIKE ?', ['%head%']))
             ->with(['teams:id,name,code'])
-            ->latest()
-            ->paginate(15);
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
 
         return view('admin.employees.index', compact('employees'));
     }
@@ -40,7 +51,6 @@ class EmployeeController extends Controller
 
         return view('admin.employees.create', [
             'designations' => Designation::where('is_active', true)->orderBy('sort_order')->orderBy('name')->get(),
-            'permissions' => Permission::orderBy('group')->orderBy('name')->get(),
         ]);
     }
 
@@ -59,8 +69,6 @@ class EmployeeController extends Controller
             'address' => ['nullable', 'string', 'max:1000'],
             'designation_id' => ['required', 'integer', 'exists:designations,id'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'permission_ids' => ['array'],
-            'permission_ids.*' => ['integer', 'exists:permissions,id'],
         ]);
 
         DB::transaction(function () use ($validated) {
@@ -92,7 +100,7 @@ class EmployeeController extends Controller
     public function edit(User $employee): View
     {
         abort_unless(auth()->user()->isSuperAdmin(), 403);
-        abort_unless($employee->role === User::ROLE_EMPLOYEE, 404);
+        abort_unless($this->isEmployeeAccount($employee), 404);
 
         $membership = $employee->teamMemberships()
             ->where('is_active', true)
@@ -114,7 +122,7 @@ class EmployeeController extends Controller
     public function update(Request $request, User $employee): RedirectResponse
     {
         abort_unless(auth()->user()->isSuperAdmin(), 403);
-        abort_unless($employee->role === User::ROLE_EMPLOYEE, 404);
+        abort_unless($this->isEmployeeAccount($employee), 404);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
@@ -129,13 +137,15 @@ class EmployeeController extends Controller
         ]);
 
         DB::transaction(function () use ($validated, $employee) {
+            $designation = Designation::findOrFail($validated['designation_id']);
+
             $employee->update([
                 'name' => $validated['name'],
                 'employee_id' => strtoupper($validated['employee_id']),
                 'mobile' => $validated['mobile'],
                 'email' => $validated['email'],
                 'address' => $validated['address'] ?? null,
-                'designation' => Designation::findOrFail($validated['designation_id'])->name,
+                'designation' => $designation->name,
                 'designation_id' => $validated['designation_id'],
                 'password' => ! empty($validated['password']) ? Hash::make($validated['password']) : $employee->password,
             ]);
@@ -145,7 +155,7 @@ class EmployeeController extends Controller
                 ->whereHas('team')
                 ->first();
 
-            if ($membership) {
+            if ($membership && ! $designation->permissions_configured) {
                 $membership->permissions()->sync($validated['permission_ids'] ?? []);
             }
         });
@@ -160,12 +170,23 @@ class EmployeeController extends Controller
     public function destroy(User $employee): RedirectResponse
     {
         abort_unless(auth()->user()->isSuperAdmin(), 403);
-        abort_unless($employee->role === User::ROLE_EMPLOYEE, 404);
+        abort_unless($this->isEmployeeAccount($employee), 404);
 
         $employee->update(['is_active' => false]);
         $employee->teamMemberships()->update(['is_active' => false]);
 
         return redirect()->route('admin.employees.index')
             ->with('success', 'Employee account deactivated.');
+    }
+
+    private function isEmployeeAccount(User $user): bool
+    {
+        if (in_array($user->role, [User::ROLE_SUPER_ADMIN, 'admin', 'head'], true)) {
+            return false;
+        }
+
+        $designation = strtolower((string) ($user->designationRecord?->name ?? $user->designation));
+
+        return ! str_contains($designation, 'admin') && ! str_contains($designation, 'head');
     }
 }

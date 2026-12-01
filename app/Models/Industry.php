@@ -9,8 +9,8 @@ class Industry extends Model
 {
     protected $fillable = ['name', 'code'];
 
-    public function leads(): HasMany
+    public function data(): HasMany
     {
-        return $this->hasMany(Lead::class);
+        return $this->hasMany(Data::class);
     }
 }

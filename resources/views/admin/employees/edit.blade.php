@@ -20,7 +20,9 @@
                     <div class="col-md-6"><label class="form-label">New Password <span class="text-secondary">(optional)</span></label><input type="password" class="form-control" name="password" minlength="8"></div>
                     <div class="col-md-6"><label class="form-label">Confirm New Password</label><input type="password" class="form-control" name="password_confirmation" minlength="8"></div>
                 </div>
-                @if($membership)
+                @if($employee->designationRecord?->permissions_configured)
+                    <div class="alert alert-info mt-4 mb-0">Tab access is managed by the {{ $employee->designationRecord->name }} designation.</div>
+                @elseif($membership)
                     <hr class="my-4">
                     <h3 class="h6 mb-3">Permitted Tabs</h3>
                     @php $selectedPermissionIds = old('permission_ids', $membership->permissions->pluck('id')->all()); @endphp

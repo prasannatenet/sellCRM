@@ -71,9 +71,9 @@ class IndustryController extends Controller
     {
         abort_unless(auth()->user()->isSuperAdmin(), 403);
 
-        if ($industry->leads()->exists()) {
+        if ($industry->data()->exists()) {
             return redirect()->route('admin.industries.index')
-                ->withErrors(['industry' => 'This industry cannot be deleted while leads are assigned to it.']);
+                ->withErrors(['industry' => 'This industry cannot be deleted while data records are assigned to it.']);
         }
 
         $industry->delete();

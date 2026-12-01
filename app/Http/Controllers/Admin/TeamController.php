@@ -122,10 +122,10 @@ class TeamController extends Controller
                     'is_active' => true,
                 ]);
 
-                if ($isTeamLeader) {
+                if ($isTeamLeader && ! $employee->designationRecord?->permissions_configured) {
                     $leaderPermissions = Permission::whereIn('slug', [
                         'dashboard',
-                        'leads',
+                        'data',
                         'followups',
                         'calls',
                         'reports',
@@ -149,7 +149,7 @@ class TeamController extends Controller
         abort_unless(auth()->user()->isSuperAdmin(), 403);
 
         return view('admin.teams.show', [
-            'team' => $team->load(['leader', 'members.user', 'members.permissions']),
+            'team' => $team->load(['leader', 'members.user.designationRecord', 'members.permissions']),
             'permissions' => Permission::orderBy('group')->orderBy('name')->get(),
             'availableEmployees' => User::query()
                 ->where('role', User::ROLE_EMPLOYEE)
@@ -275,6 +275,7 @@ class TeamController extends Controller
     {
         abort_unless(auth()->user()->isSuperAdmin(), 403);
         abort_unless($member->team_id === $team->id, 404);
+        abort_if($member->user->designationRecord?->permissions_configured, 403);
 
         $validated = $request->validate([
             'permission_ids' => ['array'],

@@ -319,7 +319,7 @@
 
                 <div class="feature-item">
                     <i class="bi bi-kanban"></i>
-                    <span>Track every lead and opportunity</span>
+                    <span>Track every data and opportunity</span>
                 </div>
 
                 <div class="feature-item">

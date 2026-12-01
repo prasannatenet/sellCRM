@@ -2,7 +2,7 @@
 @section('title', 'Employees')
 @section('content')
 <div class="d-flex justify-content-between align-items-center mb-4">
-    <div><h2 class="h4 mb-1">Employee Management</h2><p class="text-secondary mb-0">Create and manage sales employees.</p></div>
+    <div><h2 class="h4 mb-1">Employee Management</h2><p class="text-secondary mb-0">{{ number_format($employees->count()) }} employees · Create and manage sales employees.</p></div>
     <a href="{{ route('admin.employees.create') }}" class="btn btn-primary"><i class="bi bi-person-plus me-1"></i> Add Employee</a>
 </div>
 <div class="crm-card">
@@ -34,5 +34,4 @@
         </table>
     </div>
 </div>
-<div class="mt-3">{{ $employees->links() }}</div>
 @endsection

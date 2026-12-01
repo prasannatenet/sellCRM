@@ -9,7 +9,7 @@
 @endif
 <div class="mb-4">
     <h2 class="h4 mb-1">Industry Types</h2>
-    <p class="text-secondary mb-0">Create business industries and assign each a unique code for lead classification.</p>
+    <p class="text-secondary mb-0">Create business industries and assign each a unique code for data classification.</p>
 </div>
 <div class="row g-4">
     <div class="col-lg-5">

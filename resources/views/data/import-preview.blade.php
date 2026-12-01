@@ -1,12 +1,12 @@
 @extends('layouts.crm')
-@section('title', 'Preview Lead Import')
+@section('title', 'Preview Data Import')
 @section('content')
 <div class="d-flex justify-content-between align-items-start mb-4">
     <div>
-        <h2 class="h4 mb-1">Review Lead Import</h2>
-        <p class="text-secondary mb-0">Leads are classified by each row's Industry Type. Lead month: {{ $leadMonth }}. Confirm to import ready rows; duplicates and invalid rows will be skipped.</p>
+        <h2 class="h4 mb-1">Review Data Import</h2>
+        <p class="text-secondary mb-0">Industry: {{ $industryLabel }}. City: {{ $cityLabel }}. Data month: {{ $dataMonth }} (set automatically). Confirm to import ready rows; duplicates and invalid rows will be skipped.</p>
     </div>
-    <a class="btn btn-light" href="{{ route('leads.imports.index') }}">Back</a>
+    <a class="btn btn-light" href="{{ route('data.imports.index') }}">Back</a>
 </div>
 <div class="row g-3 mb-4">
     <div class="col-sm-6 col-lg-3"><div class="stat-card"><div class="text-secondary">CSV rows</div><div class="stat-value">{{ $preview['total_rows'] }}</div></div></div>
@@ -32,7 +32,7 @@
                     <th>Facebook Page</th>
                     <th>Instagram ID</th>
                     <th>Email ID</th>
-                    <th>Leads Type</th>
+                    <th>Data Status</th>
                     <th>Calling Date</th>
                     <th>Meeting (S) Date</th>
                     <th>Meeting (D) Date</th>
@@ -53,7 +53,7 @@
                         <td>{{ $row['facebook'] ?: '—' }}</td>
                         <td>{{ $row['instagram'] ?: '—' }}</td>
                         <td>{{ $row['email'] ?: '—' }}</td>
-                        <td>{{ $row['lead_type'] ?: '—' }}</td>
+                        <td>{{ $row['data_type'] ?: '—' }}</td>
                         <td>{{ $row['calling_date'] ?: '—' }}</td>
                         <td>{{ $row['meeting_start_date'] ?: '—' }}</td>
                         <td>{{ $row['meeting_due_date'] ?: '—' }}</td>
@@ -72,15 +72,15 @@
         </table>
     </div>
     <div class="d-flex justify-content-end gap-2 mt-3">
-        <form method="POST" action="{{ route('leads.imports.cancel') }}">
+        <form method="POST" action="{{ route('data.imports.cancel') }}">
             @csrf
             <input type="hidden" name="token" value="{{ $token }}">
             <button class="btn btn-light">Cancel Import</button>
         </form>
-        <form method="POST" action="{{ route('leads.imports.confirm') }}">
+        <form method="POST" action="{{ route('data.imports.confirm') }}">
             @csrf
             <input type="hidden" name="token" value="{{ $token }}">
-            <button class="btn btn-primary" @disabled($preview['valid_count'] === 0)>Import {{ $preview['valid_count'] }} Leads</button>
+            <button class="btn btn-primary" @disabled($preview['valid_count'] === 0)>Import {{ $preview['valid_count'] }} data records</button>
         </form>
     </div>
 </div>

@@ -2,14 +2,15 @@
 
 namespace App\Services;
 
+use App\Models\City;
+use App\Models\Data;
 use App\Models\Industry;
-use App\Models\Lead;
 use App\Models\User;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-class LeadCsvImportService
+class DataCsvImportService
 {
     private const MAX_ROWS = 5000;
 
@@ -30,7 +31,7 @@ class LeadCsvImportService
         'facebook',
         'instagram',
         'email',
-        'lead_type',
+        'data_type',
         'meeting_start_date',
         'meeting_due_date',
         'notes',
@@ -97,8 +98,9 @@ class LeadCsvImportService
         'emailid' => 'email',
         'emailaddress' => 'email',
         'email' => 'email',
-        'leadstype' => 'lead_type',
-        'leadtype' => 'lead_type',
+        'leadstype' => 'data_type',
+        'leadtype' => 'data_type',
+        'datastatus' => 'data_type',
         'meetingsdate' => 'meeting_start_date',
         'meetingstartdate' => 'meeting_start_date',
         'meetingddate' => 'meeting_due_date',
@@ -118,9 +120,9 @@ class LeadCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    public function preview(string $filePath, string $leadMonth): array
+    public function preview(string $filePath, string $dataMonth, Industry $industry): array
     {
-        return $this->analyze($filePath, $leadMonth);
+        return $this->analyze($filePath, $dataMonth, $industry);
     }
 
     /**
@@ -132,16 +134,18 @@ class LeadCsvImportService
      *     issues: array<int, array<string, mixed>>
      * }
      */
-    public function import(string $filePath, User $owner, string $leadMonth): array
+    public function import(string $filePath, User $owner, string $dataMonth, City $city, Industry $industry): array
     {
-        $analysis = $this->analyze($filePath, $leadMonth);
+        $analysis = $this->analyze($filePath, $dataMonth, $industry);
         $validRows = array_filter($analysis['rows'], fn (array $row): bool => $row['status'] === 'Ready');
 
-        DB::transaction(function () use ($validRows, $owner): void {
+        DB::transaction(function () use ($validRows, $owner, $city, $industry): void {
             foreach ($validRows as $row) {
-                Lead::create([
+                Data::create([
                     ...$row['data'],
                     'owner_id' => $owner->id,
+                    'city_id' => $city->id,
+                    'industry_id' => $industry->id,
                 ]);
             }
         });
@@ -177,7 +181,7 @@ class LeadCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    private function analyze(string $filePath, string $leadMonth): array
+    private function analyze(string $filePath, string $dataMonth, Industry $industry): array
     {
         $stream = fopen($filePath, 'rb');
 
@@ -244,7 +248,6 @@ class LeadCsvImportService
             fclose($stream);
         }
 
-        $industries = $this->industryLookup();
         $seenNumbers = $this->existingNumbers($sourceRows);
         $rows = [];
         $validCount = 0;
@@ -252,7 +255,7 @@ class LeadCsvImportService
         $invalidCount = 0;
 
         foreach ($sourceRows as $sourceRow) {
-            $row = $this->validateRow($sourceRow, $industries, $leadMonth);
+            $row = $this->validateRow($sourceRow, $dataMonth, $industry);
 
             if ($row['errors'] !== []) {
                 $row['status'] = 'Needs attention';
@@ -513,14 +516,14 @@ class LeadCsvImportService
             return [];
         }
 
-        $existingLeads = Lead::query()
+        $existingData = Data::query()
             ->whereIn('phone_number_normalized', array_keys($numbers))
             ->orWhereIn('business_number_normalized', array_keys($numbers))
             ->get(['phone_number_normalized', 'business_number_normalized']);
 
         $seenNumbers = [];
-        foreach ($existingLeads as $lead) {
-            foreach ([$lead->phone_number_normalized, $lead->business_number_normalized] as $number) {
+        foreach ($existingData as $dataRecord) {
+            foreach ([$dataRecord->phone_number_normalized, $dataRecord->business_number_normalized] as $number) {
                 if ($number !== null && $number !== '') {
                     $seenNumbers[$number] = true;
                 }
@@ -532,19 +535,16 @@ class LeadCsvImportService
 
     /**
      * @param  array{line: int, values: array<string, string>}  $sourceRow
-     * @param  array<string, Industry|null>  $industries
      * @return array<string, mixed>
      */
     private function validateRow(
         array $sourceRow,
-        array $industries,
-        string $leadMonth,
+        string $dataMonth,
+        Industry $industry,
     ): array {
         $values = $sourceRow['values'];
         $errors = [];
         $businessName = $values['business_name'] ?? '';
-        $industryType = $values['industry_type'] ?? '';
-        $industry = $industryType === '' ? null : ($industries[$this->normalizeIndustry($industryType)] ?? null);
         $phoneNumber = $values['phone_number'] ?? '';
         $businessNumber = $values['business_number'] ?? '';
         $normalizedPhone = $this->normalizePhone($phoneNumber);
@@ -554,24 +554,13 @@ class LeadCsvImportService
             $businessName === ''
             && $normalizedPhone === ''
             && $normalizedBusinessNumber === ''
-            && ($values['lead_type'] ?? '') !== ''
+            && ($values['data_type'] ?? '') !== ''
         ) {
-            $errors[] = 'Business Name or a phone number is required for a lead.';
+            $errors[] = 'Business Name or a phone number is required for a data record.';
         }
 
         if (mb_strlen($businessName) > 255) {
             $errors[] = 'Business Name exceeds 255 characters.';
-        }
-
-        if (
-            $industryType === ''
-            && ($businessName !== '' || $normalizedPhone !== '' || $normalizedBusinessNumber !== '')
-        ) {
-            $errors[] = 'Industry Type is required for a lead with business details.';
-        }
-
-        if ($industryType !== '' && $industry === null) {
-            $errors[] = "Industry Type '{$industryType}' does not match an admin-created industry name or code.";
         }
 
         foreach ([
@@ -583,7 +572,7 @@ class LeadCsvImportService
             'Facebook' => [$values['facebook'] ?? '', 255],
             'Instagram' => [$values['instagram'] ?? '', 255],
             'Email ID' => [$values['email'] ?? '', 255],
-            'Leads Type' => [$values['lead_type'] ?? '', 255],
+            'Data Status' => [$values['data_type'] ?? '', 255],
         ] as $label => [$value, $maxLength]) {
             if (mb_strlen($value) > $maxLength) {
                 $errors[] = "{$label} exceeds {$maxLength} characters.";
@@ -627,8 +616,8 @@ class LeadCsvImportService
         return [
             'line' => $sourceRow['line'],
             'business_name' => $businessName,
-            'industry_type' => $industry?->name ?? $industryType,
-            'lead_month' => $leadMonth,
+            'industry_type' => $industry->name,
+            'data_month' => $dataMonth,
             'phone_number' => $phoneNumber,
             'business_number' => $businessNumber,
             'contact_name' => $values['contact_name'] ?? '',
@@ -640,15 +629,15 @@ class LeadCsvImportService
             'facebook' => $values['facebook'] ?? '',
             'instagram' => $values['instagram'] ?? '',
             'email' => $values['email'] ?? '',
-            'lead_type' => $values['lead_type'] ?? '',
+            'data_type' => $values['data_type'] ?? '',
             'meeting_start_date' => $meetingStartDate,
             'meeting_due_date' => $meetingDueDate,
             'notes' => $values['notes'] ?? '',
             'errors' => $errors,
             'status' => '',
             'data' => [
-                'industry_id' => $industry?->id,
-                'lead_month' => $leadMonth,
+                'industry_id' => $industry->id,
+                'data_month' => $dataMonth,
                 'business_name' => $businessName,
                 'contact_name' => $values['contact_name'] ?? null,
                 'phone_number' => $phoneNumber !== '' ? $phoneNumber : null,
@@ -660,7 +649,7 @@ class LeadCsvImportService
                 'facebook' => $values['facebook'] ?? null,
                 'instagram' => $values['instagram'] ?? null,
                 'email' => ($values['email'] ?? '') !== '' ? $values['email'] : null,
-                'lead_type' => ($values['lead_type'] ?? '') !== '' ? $values['lead_type'] : null,
+                'data_type' => ($values['data_type'] ?? '') !== '' ? $values['data_type'] : null,
                 'meeting_start_date' => $meetingStartDate,
                 'meeting_due_date' => $meetingDueDate,
                 'notes' => ($values['notes'] ?? '') !== '' ? $values['notes'] : null,

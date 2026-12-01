@@ -34,13 +34,13 @@ class DatabaseSeeder extends Seeder
 
         $permissions = [
             ['Dashboard', 'dashboard', 'Core'],
-            ['Leads', 'leads', 'CRM'],
+            ['Data', 'data', 'CRM'],
             ['Follow-ups', 'followups', 'CRM'],
             ['Calls', 'calls', 'CRM'],
             ['Teams', 'teams', 'Management'],
             ['Employees', 'employees', 'Management'],
-            ['Lead Imports', 'imports', 'Administration'],
-            ['Lead Distribution', 'distribution', 'Administration'],
+            ['Data Imports', 'imports', 'Administration'],
+            ['Data Distribution', 'distribution', 'Administration'],
             ['Reports', 'reports', 'Reporting'],
             ['Live Activity', 'live_activity', 'Monitoring'],
             ['Notifications', 'notifications', 'Communication'],

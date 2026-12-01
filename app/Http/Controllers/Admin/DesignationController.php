@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Designation;
+use App\Models\Permission;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,17 +21,23 @@ class DesignationController extends Controller
         abort_unless(auth()->user()->isSuperAdmin(), 403);
 
         return view('admin.designations.index', [
-            'designations' => Designation::with(['parent', 'children'])
+            'designations' => Designation::with(['parent', 'children', 'permissions'])
                 ->where('is_active', true)
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->get(),
-            'roots' => Designation::with('children.children.children')
+            'roots' => Designation::with([
+                'permissions',
+                'children.permissions',
+                'children.children.permissions',
+                'children.children.children.permissions',
+            ])
                 ->whereNull('parent_id')
                 ->where('is_active', true)
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->get(),
+            'permissions' => Permission::orderBy('group')->orderBy('name')->get(),
         ]);
     }
 
@@ -54,6 +61,8 @@ class DesignationController extends Controller
             'code' => ['nullable', 'string', 'max:50', 'alpha_dash', 'unique:designations,code'],
             'parent_id' => ['nullable', 'integer', 'exists:designations,id'],
             'description' => ['nullable', 'string', 'max:1000'],
+            'permission_ids' => ['nullable', 'array'],
+            'permission_ids.*' => ['required', 'integer', 'distinct', 'exists:permissions,id'],
         ]);
 
         $sortOrder = Designation::query()
@@ -64,12 +73,19 @@ class DesignationController extends Controller
             )
             ->max('sort_order');
 
-        Designation::create([
-            ...$validated,
-            'sort_order' => ((int) $sortOrder) + 10,
-            'handles_team' => $request->boolean('handles_team'),
-            'is_active' => true,
-        ]);
+        $permissionIds = $validated['permission_ids'] ?? [];
+        unset($validated['permission_ids']);
+
+        DB::transaction(function () use ($validated, $permissionIds, $request, $sortOrder): void {
+            $designation = Designation::create([
+                ...$validated,
+                'sort_order' => ((int) $sortOrder) + 10,
+                'handles_team' => $request->boolean('handles_team'),
+                'is_active' => true,
+                'permissions_configured' => true,
+            ]);
+            $designation->permissions()->sync($permissionIds);
+        });
 
         return redirect()->route('admin.designations.index')
             ->with('success', 'Designation created and added to the hierarchy.');
@@ -103,6 +119,8 @@ class DesignationController extends Controller
             'code' => ['nullable', 'string', 'max:50', 'alpha_dash', Rule::unique('designations', 'code')->ignore($designation->id)],
             'parent_id' => ['nullable', 'integer', 'exists:designations,id'],
             'description' => ['nullable', 'string', 'max:1000'],
+            'permission_ids' => ['nullable', 'array'],
+            'permission_ids.*' => ['required', 'integer', 'distinct', 'exists:permissions,id'],
         ]);
 
         if ($validated['parent_id'] == $designation->id) {
@@ -113,10 +131,17 @@ class DesignationController extends Controller
             return back()->withErrors(['parent_id' => 'Choose a parent outside this designation hierarchy.']);
         }
 
-        $designation->update([
-            ...$validated,
-            'handles_team' => $request->boolean('handles_team'),
-        ]);
+        $permissionIds = $validated['permission_ids'] ?? [];
+        unset($validated['permission_ids']);
+
+        DB::transaction(function () use ($designation, $validated, $permissionIds, $request): void {
+            $designation->update([
+                ...$validated,
+                'handles_team' => $request->boolean('handles_team'),
+                'permissions_configured' => true,
+            ]);
+            $designation->permissions()->sync($permissionIds);
+        });
 
         return redirect()->route('admin.designations.index')
             ->with('success', 'Designation hierarchy updated.');

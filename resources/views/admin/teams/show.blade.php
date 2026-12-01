@@ -22,27 +22,33 @@
                             <td>{{ str_replace('_', ' ', ucfirst($member->user->role)) }}</td>
                             <td><span class="badge {{ $member->is_active ? 'text-bg-success' : 'text-bg-secondary' }}">{{ $member->is_active ? 'Active' : 'Inactive' }}</span></td>
                             <td>
-                                <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#permissions-{{ $member->id }}">Permissions</button>
+                                @if($member->user->designationRecord?->permissions_configured)
+                                    <span class="small text-secondary">Access from {{ $member->user->designationRecord->name }}</span>
+                                @else
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#permissions-{{ $member->id }}">Permissions</button>
+                                @endif
                             </td>
                         </tr>
-                        <tr class="collapse" id="permissions-{{ $member->id }}">
-                            <td colspan="4">
-                                <form method="POST" action="{{ route('admin.teams.members.permissions.update', [$team, $member]) }}" class="permission-group">
-                                    @csrf @method('PUT')
-                                    <div class="row g-2">
-                                        @foreach($permissions as $permission)
-                                            <div class="col-md-4">
-                                                <label class="form-check">
-                                                    <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}" {{ $member->permissions->contains($permission->id) ? 'checked' : '' }}>
-                                                    <span class="form-check-label">{{ $permission->name }}</span>
-                                                </label>
-                                            </div>
-                                        @endforeach
-                                    </div>
-                                    <button class="btn btn-sm btn-primary mt-3">Save Permissions</button>
-                                </form>
-                            </td>
-                        </tr>
+                        @unless($member->user->designationRecord?->permissions_configured)
+                            <tr class="collapse" id="permissions-{{ $member->id }}">
+                                <td colspan="4">
+                                    <form method="POST" action="{{ route('admin.teams.members.permissions.update', [$team, $member]) }}" class="permission-group">
+                                        @csrf @method('PUT')
+                                        <div class="row g-2">
+                                            @foreach($permissions as $permission)
+                                                <div class="col-md-4">
+                                                    <label class="form-check">
+                                                        <input class="form-check-input" type="checkbox" name="permission_ids[]" value="{{ $permission->id }}" {{ $member->permissions->contains($permission->id) ? 'checked' : '' }}>
+                                                        <span class="form-check-label">{{ $permission->name }}</span>
+                                                    </label>
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                        <button class="btn btn-sm btn-primary mt-3">Save Permissions</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        @endunless
                     @empty
                         <tr><td colspan="4" class="text-center py-4 text-secondary">No members yet.</td></tr>
                     @endforelse
