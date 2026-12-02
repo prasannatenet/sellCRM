@@ -48,7 +48,7 @@ class EmployeeActivityController extends Controller
         abort_unless($employee->isEmployee() && $this->visibleEmployees($request->user())->whereKey($employee->id)->exists(), 404);
 
         $sessions = $employee->activitySessions()->latest('work_started_at')->paginate(20);
-        $activities = EmployeeDataActivity::query()->with('data:id,business_name')
+        $activities = EmployeeDataActivity::query()->with('data:id,business_name,business_code')
             ->where('user_id', $employee->id)->latest('occurred_at')->paginate(30, ['*'], 'activities_page');
         $teams = $employee->teamMemberships()->where('is_active', true)->whereHas('team', fn (Builder $q) => $q->where('is_active', true))
             ->with('team:id,name')->get()->pluck('team.name')->filter()->unique()->values();
@@ -62,7 +62,7 @@ class EmployeeActivityController extends Controller
         $user = $request->user();
         $session = $user->activitySessions()->whereDate('work_started_at', today())->latest('work_started_at')->first();
         $sessions = $user->activitySessions()->latest('work_started_at')->paginate(20);
-        $activities = EmployeeDataActivity::query()->with('data:id,business_name')->where('user_id', $user->id)
+        $activities = EmployeeDataActivity::query()->with('data:id,business_name,business_code')->where('user_id', $user->id)
             ->latest('occurred_at')->paginate(20, ['*'], 'activities_page');
 
         return view('employee-activity.mine', compact('session', 'sessions', 'activities'));

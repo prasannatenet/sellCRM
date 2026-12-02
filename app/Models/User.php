@@ -158,4 +158,9 @@ class User extends Authenticatable
             ->whereHas('permissions', fn ($query) => $query->whereIn('slug', $permissionSlugs))
             ->exists();
     }
+
+    public function canShareLeads(): bool
+    {
+        return $this->hasPermission('lead_sharing');
+    }
 }

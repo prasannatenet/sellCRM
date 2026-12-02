@@ -6,6 +6,7 @@ use App\Models\City;
 use App\Models\Data;
 use App\Models\Industry;
 use App\Models\EmployeeDataActivity;
+use App\Services\BusinessCodeService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -139,6 +140,7 @@ class DataController extends Controller
 
                     $dataRecords = $cityScope(Data::query())
                         ->with(['industry', 'owner'])
+                        ->with('city')
                         ->when(
                             $selectedStatus !== '',
                             fn (Builder $query) => $query->where('data_type', $selectedStatus),
@@ -198,6 +200,12 @@ class DataController extends Controller
         $designationName = strtolower((string) ($user->designationRecord?->name ?? $user->designation));
         $canViewCallHistory = $user->isSuperAdmin()
             || in_array($user->role, ['admin', 'head'], true)
+            || $user->isTeamLeader()
+            || str_contains($designationName, 'admin')
+            || str_contains($designationName, 'head')
+            || str_contains($designationName, 'bdm');
+        $canViewLeadTimeline = $user->isSuperAdmin()
+            || in_array($user->role, ['admin', 'head'], true)
             || str_contains($designationName, 'admin')
             || str_contains($designationName, 'head');
 
@@ -205,8 +213,17 @@ class DataController extends Controller
         if ($canViewCallHistory) {
             $data->load('callLogs.user:id,name');
         }
+        $leadTimeline = $canViewLeadTimeline
+            ? EmployeeDataActivity::query()->with(['user:id,name', 'source:id,name', 'recipient:id,name'])
+                ->where('data_id', $data->id)->orderBy('occurred_at')->orderBy('id')->get()
+            : collect();
 
-        return view('data.show', ['dataRecord' => $data, 'canViewCallHistory' => $canViewCallHistory]);
+        return view('data.show', [
+            'dataRecord' => $data,
+            'canViewCallHistory' => $canViewCallHistory,
+            'canViewLeadTimeline' => $canViewLeadTimeline,
+            'leadTimeline' => $leadTimeline,
+        ]);
     }
 
     public function updateDataType(Request $request, Data $data): RedirectResponse|JsonResponse
@@ -225,7 +242,8 @@ class DataController extends Controller
         $data->update($validated);
         if (! auth()->user()->isSuperAdmin()) {
             EmployeeDataActivity::query()->create([
-                'user_id' => auth()->id(), 'data_id' => $data->id, 'event_type' => 'lead_type', 'occurred_at' => now(),
+                'user_id' => auth()->id(), 'data_id' => $data->id, 'event_type' => 'lead_type',
+                'data_type' => $data->data_type, 'occurred_at' => now(),
             ]);
         }
 
@@ -274,6 +292,17 @@ class DataController extends Controller
             'meeting_end' => ['nullable', 'date_format:H:i'],
             'notes' => ['nullable', 'string'],
         ]);
+
+        $businessName = trim((string) ($validated['business_name'] ?? $data->business_name));
+        $industryId = array_key_exists('industry_id', $validated) ? $validated['industry_id'] : $data->industry_id;
+        $cityId = $data->city_id;
+        if ($businessName !== '' && Data::query()->where('id', '<>', $data->getKey())
+            ->where('industry_id', $industryId)
+            ->where('city_id', $cityId)
+            ->where('business_name_normalized', app(BusinessCodeService::class)->normalizedBusinessName($businessName))
+            ->exists()) {
+            return back()->withErrors(['business_name' => 'This business name already exists in this industry and city.'])->withInput();
+        }
 
         $phoneNumber = trim((string) ($validated['phone_number'] ?? ''));
         $businessNumber = trim((string) ($validated['business_number'] ?? ''));

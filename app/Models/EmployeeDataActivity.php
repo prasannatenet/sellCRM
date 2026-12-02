@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class EmployeeDataActivity extends Model
 {
-    protected $fillable = ['user_id', 'data_id', 'event_type', 'occurred_at'];
+    protected $fillable = ['user_id', 'data_id', 'event_type', 'data_type', 'occurred_at', 'recipient_user_id', 'source_user_id'];
 
     protected static function booted(): void
     {
@@ -39,5 +39,15 @@ class EmployeeDataActivity extends Model
     public function data(): BelongsTo
     {
         return $this->belongsTo(Data::class);
+    }
+
+    public function recipient(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recipient_user_id');
+    }
+
+    public function source(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'source_user_id');
     }
 }

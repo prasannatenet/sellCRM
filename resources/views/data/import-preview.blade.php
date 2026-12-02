@@ -45,7 +45,7 @@
                     <tr>
                         <td>{{ $row['line'] }}</td>
                         <td>{{ $row['industry_type'] ?: '—' }}</td>
-                        <td>{{ $row['business_name'] ?: '—' }}</td>
+                        <td>{{ $row['business_name'] ?: '—' }}<div class="small text-secondary">Generated on import</div></td>
                         <td>{{ $row['phone_number'] ?: '—' }}</td>
                         <td>{{ $row['business_number'] ?: '—' }}</td>
                         <td>{{ $row['contact_name'] ?: '—' }}</td>

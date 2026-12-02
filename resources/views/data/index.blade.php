@@ -221,6 +221,8 @@
                 <thead class="table-light">
                     <tr>
                         <th class="data-business-name">Business</th>
+                        <th>Serial No.</th>
+                        <th>Unique Code</th>
                         <th>Industry</th>
                         <th>Contact</th>
                         <th>Phone</th>
@@ -244,6 +246,8 @@
                     @forelse($dataRecords as $dataRecord)
                         <tr>
                             <td class="data-business-name"><strong>{{ $dataRecord->business_name }}</strong></td>
+                            <td>{{ $dataRecord->id }}</td>
+                            <td><code>{{ $dataRecord->business_code }}</code></td>
                             <td class="data-industry">{{ $dataRecord->industry?->name ?? 'Unassigned' }}</td>
                             <td class="data-contact">{{ $dataRecord->contact_name ?: '-' }}</td>
                             <td class="data-phone">
@@ -312,7 +316,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="18" class="text-center py-5 text-secondary">No data found in this city.</td></tr>
+                        <tr><td colspan="20" class="text-center py-5 text-secondary">No data found in this city.</td></tr>
                     @endforelse
                 </tbody>
             </table>

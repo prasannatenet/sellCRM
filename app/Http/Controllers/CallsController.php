@@ -25,9 +25,11 @@ class CallsController extends Controller
             'month' => ['nullable', 'date_format:Y-m'],
         ]);
         $user = $request->user();
+        $canEditCalls = $user->hasPermission('data') || $user->hasPermission('calls');
         $designation = strtolower((string) ($user->designationRecord?->name ?? $user->designation));
         $canViewCallDetails = $user->isSuperAdmin() || in_array($user->role, ['admin', 'head'], true)
-            || str_contains($designation, 'admin') || str_contains($designation, 'head');
+            || $user->isTeamLeader() || str_contains($designation, 'admin') || str_contains($designation, 'head')
+            || str_contains($designation, 'bdm');
 
         $applyAccessScope = function (Builder $query) use ($user): Builder {
             $query->visibleTo($user);
@@ -45,7 +47,10 @@ class CallsController extends Controller
                         ->whereHas('team', fn (Builder $team) => $team->where('is_active', true)))
                         ->select('id');
                     $sharedDataIds = EmployeeDataActivity::query()->where('event_type', 'lead_shared')
-                        ->whereIn('user_id', $memberIds)->select('data_id');
+                        ->where(function (Builder $shared) use ($user, $memberIds): void {
+                            $shared->where('recipient_user_id', $user->id)
+                                ->orWhere(fn (Builder $legacy) => $legacy->whereNull('recipient_user_id')->whereIn('user_id', $memberIds));
+                        })->select('data_id');
                     $query->orWhereIn('id', $sharedDataIds);
 
                     return;
@@ -71,6 +76,22 @@ class CallsController extends Controller
         $owners = User::query()
             ->whereIn('id', (clone $visibleData)->select('owner_id')->whereNotNull('owner_id')->distinct())
             ->orderBy('name')->get(['id', 'name']);
+        $canRequestLeadShare = $user->canShareLeads();
+        $shareRecipients = collect();
+        if ($canRequestLeadShare) {
+            $shareRecipientsQuery = User::query()->where('is_active', true)->where('id', '<>', $user->id);
+            if ($user->isTeamLeader()) {
+                $leaderRank = $user->designationRecord?->sort_order;
+                $shareRecipientsQuery->where('role', '<>', User::ROLE_SUPER_ADMIN)
+                    ->whereHas('designationRecord', fn (Builder $designation) => $leaderRank !== null
+                        ? $designation->where('sort_order', '<=', $leaderRank)
+                        : $designation->whereKey($user->designation_id));
+            } else {
+                $teamIds = $user->teamMemberships()->where('is_active', true)->select('team_id');
+                $shareRecipientsQuery->whereHas('ledTeams', fn (Builder $team) => $team->where('is_active', true)->whereIn('id', $teamIds));
+            }
+            $shareRecipients = $shareRecipientsQuery->with('designationRecord:id,name')->orderBy('name')->get(['id', 'name', 'designation_id']);
+        }
 
         $records = $applyAccessScope(Data::query())
             ->with(['industry:id,name', 'city:id,name,state_id', 'city.state:id,name', 'owner:id,name', 'callNotes.author:id,name'])
@@ -138,6 +159,9 @@ class CallsController extends Controller
             'industries' => $industries,
             'cities' => $cities,
             'owners' => $owners,
+            'shareRecipients' => $shareRecipients,
+            'canRequestLeadShare' => $canRequestLeadShare,
+            'canEditCalls' => $canEditCalls,
             'filters' => $validated,
             'canViewCallDetails' => $canViewCallDetails,
         ]);

@@ -22,6 +22,7 @@
         <div class="col-lg-6">
             <section class="crm-card p-4 h-100">
                 <h3 class="h6 mb-3">Business and assignment</h3>
+                <div class="mb-3"><label class="form-label">Unique code</label><div><code>{{ $dataRecord->business_code }}</code></div><div class="form-text">This code is permanent and cannot be changed.</div></div>
                 <div class="mb-3">
                     <label for="business_name" class="form-label">Business name</label>
                     <input id="business_name" name="business_name" class="form-control" maxlength="255" value="{{ old('business_name', $dataRecord->business_name) }}">

@@ -14,6 +14,7 @@ class DataNoteController extends Controller
         $user = $request->user();
         $sharedByTeamMember = $user->isTeamLeader() && EmployeeDataActivity::query()
             ->where('data_id', $data->id)->where('event_type', 'lead_shared')
+            ->where(fn ($shared) => $shared->where('recipient_user_id', $user->id)->orWhereNull('recipient_user_id'))
             ->whereHas('user', fn ($member) => $member->whereHas('teamMemberships', fn ($membership) => $membership
                 ->where('is_active', true)->whereHas('team', fn ($team) => $team
                     ->where('is_active', true)->where('leader_id', $user->id))))

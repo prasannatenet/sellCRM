@@ -15,9 +15,17 @@ class ReportsController extends Controller
 {
     public function index(): View
     {
-        abort_unless(auth()->user()->isSuperAdmin(), 403);
+        /** @var User $user */
+        $user = auth()->user();
+        $designationName = mb_strtolower((string) ($user->designationRecord?->name ?? $user->designation));
+        $canViewOrganizationReports = $user->isSuperAdmin()
+            || in_array($user->role, ['admin', 'head'], true)
+            || str_contains($designationName, 'admin')
+            || str_contains($designationName, 'head');
 
-        $employees = User::query()
+        abort_unless($canViewOrganizationReports || $user->isTeamLeader() || $user->hasPermission('reports'), 403);
+
+        $employeeQuery = User::query()
             ->whereNotIn('role', [User::ROLE_SUPER_ADMIN, 'admin', 'head'])
             ->where(function (Builder $query): void {
                 $query->whereNull('designation')
@@ -29,8 +37,31 @@ class ReportsController extends Controller
             ->whereDoesntHave('designationRecord', fn (Builder $designation) => $designation
                 ->whereRaw('LOWER(name) LIKE ?', ['%admin%'])
                 ->orWhereRaw('LOWER(name) LIKE ?', ['%head%']))
-            ->with(['teams:id,name'])
-            ->orderBy('name')->get();
+            ->with(['teams' => fn ($query) => $query
+                ->where('teams.is_active', true)
+                ->wherePivot('is_active', true)
+                ->select('teams.id', 'teams.name')])
+            ->orderBy('name');
+
+        if (! $canViewOrganizationReports) {
+            if ($user->isTeamLeader()) {
+                $teamMemberIds = $user->ledTeamsWithActiveMembers()
+                    ->with(['members' => fn ($query) => $query
+                        ->where('is_active', true)
+                        ->whereHas('user', fn ($userQuery) => $userQuery->where('is_active', true))])
+                    ->get()
+                    ->flatMap(fn ($team) => $team->members->pluck('user_id'))
+                    ->push($user->id)
+                    ->unique()
+                    ->values();
+
+                $employeeQuery->whereIn('id', $teamMemberIds);
+            } else {
+                $employeeQuery->whereKey($user->id);
+            }
+        }
+
+        $employees = $employeeQuery->get();
 
         $ids = $employees->modelKeys();
         $qualifiedTypes = collect(array_keys(Data::DATA_TYPE_COLORS))
@@ -69,6 +100,9 @@ class ReportsController extends Controller
 
         return view('reports.index', [
             'employees' => $employees,
+            'reportScope' => $canViewOrganizationReports
+                ? 'Organization-wide'
+                : ($user->isTeamLeader() ? 'Your team' : 'Your activity'),
             'totals' => [
                 'assigned' => $employees->sum('assigned_leads_count'),
                 'converted' => $employees->sum('converted_leads_count'),

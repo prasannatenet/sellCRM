@@ -31,7 +31,7 @@ window.renderDataDistributionAllocation = function (target, result, title) {
         table.className = 'table table-sm align-middle mb-0';
         const header = document.createElement('thead');
         const headerRow = document.createElement('tr');
-        ['Data ID', 'Business name'].forEach((label) => {
+        ['Serial No.', 'Unique Code', 'Business name'].forEach((label) => {
             const cell = document.createElement('th');
             cell.scope = 'col';
             cell.textContent = label;
@@ -43,10 +43,12 @@ window.renderDataDistributionAllocation = function (target, result, title) {
         allocation.data.forEach((dataRecord) => {
             const row = document.createElement('tr');
             const idCell = document.createElement('td');
-            idCell.textContent = `#${dataRecord.id}`;
+            idCell.textContent = dataRecord.id;
+            const codeCell = document.createElement('td');
+            codeCell.textContent = dataRecord.business_code || '';
             const nameCell = document.createElement('td');
             nameCell.textContent = dataRecord.business_name || 'Unnamed record';
-            row.append(idCell, nameCell);
+            row.append(idCell, codeCell, nameCell);
             body.append(row);
         });
         table.append(header, body);

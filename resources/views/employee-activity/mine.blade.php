@@ -24,9 +24,9 @@
             @forelse($sessions as $item)<tr><td>{{ $item->work_started_at->format('M j, Y g:i A') }}</td><td>{{ $item->ended_at?->format('M j, Y g:i A') ?? 'In progress' }}</td><td>{{ gmdate('H:i:s', max(0, $item->work_started_at->diffInSeconds($item->ended_at ?? ($item->last_heartbeat_at ?? $item->work_started_at)))) }}</td><td>{{ gmdate('H:i:s', $item->active_seconds) }}</td><td>{{ gmdate('H:i:s', $item->break_seconds) }}</td><td>{{ gmdate('H:i:s', $item->idle_seconds) }}</td><td>{{ gmdate('H:i:s', $item->hidden_seconds) }}</td><td>{{ $item->tab_switch_count }}</td></tr>
             @empty<tr><td colspan="8" class="text-center text-muted py-4">No sessions recorded yet.</td></tr>@endforelse
             </tbody></table></div><div class="card-body">{{ $sessions->links() }}</div></div></div>
-        <div class="col-12"><div class="card border-0 shadow-sm"><div class="card-header bg-white fw-semibold">Leads I Worked On</div><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr><th>Lead</th><th>Activity</th><th>Time</th></tr></thead><tbody>
-            @forelse($activities as $activity)<tr><td>{{ $activity->data?->business_name ?? 'Lead removed' }}</td><td>{{ str_replace('_', ' ', ucfirst($activity->event_type)) }}</td><td>{{ $activity->occurred_at->format('M j, Y g:i A') }}</td></tr>
-            @empty<tr><td colspan="3" class="text-center text-muted py-4">No lead activity recorded yet.</td></tr>@endforelse
+        <div class="col-12"><div class="card border-0 shadow-sm"><div class="card-header bg-white fw-semibold">Leads I Worked On</div><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr><th>Lead</th><th>Unique Code</th><th>Activity</th><th>Time</th></tr></thead><tbody>
+            @forelse($activities as $activity)<tr><td>{{ $activity->data?->business_name ?? 'Lead removed' }}</td><td><code>{{ $activity->data?->business_code ?? '—' }}</code></td><td>{{ str_replace('_', ' ', ucfirst($activity->event_type)) }}</td><td>{{ $activity->occurred_at->format('M j, Y g:i A') }}</td></tr>
+            @empty<tr><td colspan="4" class="text-center text-muted py-4">No lead activity recorded yet.</td></tr>@endforelse
             </tbody></table></div><div class="card-body">{{ $activities->links() }}</div></div></div>
     </div>
 </div>

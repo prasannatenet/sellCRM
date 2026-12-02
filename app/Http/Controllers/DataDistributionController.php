@@ -69,7 +69,11 @@ class DataDistributionController extends Controller
 
         if (! $request->expectsJson() && $request->input('return_to') === 'allocations') {
             return redirect()->route('data.distribution.allocations', array_filter([
-                'month' => $scope['month'] === 'unassigned' ? null : $scope['month'],
+                'month' => in_array($scope['month'], ['unassigned', 'all'], true) ? null : $scope['month'],
+                'industry' => $scope['industry'],
+                'city' => $scope['city'],
+                'unallocated' => $scope['unallocated'] ? 1 : null,
+                'lead_types' => $scope['lead_types'] ?: null,
                 'search' => $scope['search'] !== '' ? $scope['search'] : null,
             ], fn ($value) => $value !== null))->with('success', $message);
         }
@@ -83,7 +87,7 @@ class DataDistributionController extends Controller
         }
 
         $redirectParameters = array_filter([
-            'month' => $scope['month'],
+            'month' => in_array($scope['month'], ['unassigned', 'all'], true) ? null : $scope['month'],
             'industry' => $scope['industry'],
             'city' => $scope['city'],
             'status' => $scope['status'] !== '' ? $scope['status'] : null,
@@ -160,6 +164,7 @@ class DataDistributionController extends Controller
             'scope' => $scope,
             'scopeLabel' => $this->scopeLabel($scope),
             'scopeCount' => $distribution->dataQuery($user, $scope)->count(),
+            'industries' => Industry::query()->orderBy('name')->get(['id', 'name']),
             'teams' => $distribution->availableTeams($user),
             'employees' => $distribution->availableEmployees($user),
             'isTeamLeader' => $user->isTeamLeader(),
@@ -170,22 +175,39 @@ class DataDistributionController extends Controller
     private function validatedScope(Request $request): array
     {
         $validated = $request->validate([
-            'month' => ['required', 'regex:/^(?:\d{4}-(?:0[1-9]|1[0-2])|unassigned)$/'],
+            'month' => ['required', 'regex:/^(?:\d{4}-(?:0[1-9]|1[0-2])|unassigned|all)$/'],
             'industry' => ['nullable', 'regex:/^(?:[1-9]\d*|unassigned)$/'],
+            'industry_ids' => ['nullable', 'array'],
+            'industry_ids.*' => ['required', 'distinct', 'regex:/^(?:[1-9]\d*|unassigned)$/'],
             'city' => ['nullable', 'regex:/^(?:[1-9]\d*|unassigned)$/'],
+            'unallocated' => ['nullable', 'in:1'],
             'status' => ['nullable', 'string', Rule::in(array_keys(Data::DATA_TYPE_COLORS))],
+            'lead_types' => ['nullable', 'array'],
+            'lead_types.*' => ['required', 'distinct', Rule::in(array_keys(Data::DATA_TYPE_COLORS))],
             'search' => ['nullable', 'string', 'max:100'],
         ]);
-        $industry = $validated['industry'] ?? null;
+        $industries = array_values($validated['industry_ids'] ?? []);
+        if ($industries === [] && isset($validated['industry'])) {
+            $industries = [$validated['industry']];
+        }
+        foreach ($industries as $industryId) {
+            if ($industryId !== 'unassigned' && ! Industry::query()->whereKey($industryId)->exists()) {
+                throw ValidationException::withMessages([
+                    'industry_ids' => 'Choose industries that exist in the system.',
+                ]);
+            }
+        }
+        $industry = count($industries) === 1 ? $industries[0] : null;
         $city = $validated['city'] ?? null;
-
-        abort_if($industry === null && $city !== null, 404);
 
         return [
             'month' => $validated['month'],
             'industry' => $industry,
+            'industries' => $industries,
             'city' => $city,
+            'unallocated' => ($validated['unallocated'] ?? null) === '1',
             'status' => $validated['status'] ?? '',
+            'lead_types' => array_values($validated['lead_types'] ?? (isset($validated['status']) && $validated['status'] !== '' ? [$validated['status']] : [])),
             'search' => trim($validated['search'] ?? ''),
         ];
     }
@@ -193,12 +215,23 @@ class DataDistributionController extends Controller
     private function scopeLabel(array $scope): string
     {
         $labels = [
-            $scope['month'] === 'unassigned'
-                ? 'No month assigned'
-                : Carbon::createFromFormat('!Y-m', $scope['month'])->format('F Y'),
+            match ($scope['month']) {
+                'unassigned' => 'No month assigned',
+                'all' => 'All months',
+                default => Carbon::createFromFormat('!Y-m', $scope['month'])->format('F Y'),
+            },
         ];
 
-        if ($scope['industry'] !== null) {
+        if ($scope['unallocated'] ?? false) {
+            $labels[] = 'Unallocated data';
+        }
+
+        if (($scope['industries'] ?? []) !== []) {
+            $industryLabels = collect($scope['industries'])->map(fn ($industryId) => $industryId === 'unassigned'
+                ? 'Unassigned industry'
+                : Industry::query()->findOrFail($industryId)->name);
+            $labels[] = 'Industries: '.$industryLabels->join(', ');
+        } elseif ($scope['industry'] !== null) {
             $labels[] = $scope['industry'] === 'unassigned'
                 ? 'Unassigned industry'
                 : Industry::query()->findOrFail($scope['industry'])->name;
@@ -213,7 +246,9 @@ class DataDistributionController extends Controller
             }
         }
 
-        if ($scope['status'] !== '') {
+        if (($scope['lead_types'] ?? []) !== []) {
+            $labels[] = 'Lead types: '.implode(', ', $scope['lead_types']);
+        } elseif ($scope['status'] !== '') {
             $labels[] = "Status: {$scope['status']}";
         }
 

@@ -62,7 +62,7 @@ class DataImportController extends Controller
             return back()->withErrors(['file' => 'The uploaded CSV could not be read. Please try again.']);
         }
 
-        $preview = $importer->preview($realPath, $dataMonth, $industry);
+        $preview = $importer->preview($realPath, $dataMonth, $city, $industry);
         $token = (string) Str::uuid();
         $path = $file->storeAs('data-imports/pending', $token.'.csv', 'local');
 

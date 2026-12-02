@@ -1,6 +1,6 @@
 <div class="alert alert-light border mb-3">
     <strong>Selected data:</strong>
-    {{ number_format($scopeCount) }} {{ \Illuminate\Support\Str::plural('record', $scopeCount) }} match this folder{{ $scope['status'] !== '' || $scope['search'] !== '' ? ' and its current filters' : '' }}.
+    {{ number_format($scopeCount) }} {{ \Illuminate\Support\Str::plural('record', $scopeCount) }} match this folder{{ ($scope['lead_types'] ?? []) !== [] || $scope['status'] !== '' || $scope['search'] !== '' ? ' and its current filters' : '' }}.
 </div>
 
 @if($scopeCount === 0)
@@ -19,18 +19,37 @@
         @if($returnToAllocations ?? false)
             <input type="hidden" name="return_to" value="allocations">
         @endif
-        @if($scope['industry'] !== null)
-            <input type="hidden" name="industry" value="{{ $scope['industry'] }}">
+        @if($scope['unallocated'] ?? false)
+            <input type="hidden" name="unallocated" value="1">
         @endif
         @if($scope['city'] !== null)
             <input type="hidden" name="city" value="{{ $scope['city'] }}">
         @endif
-        @if($scope['status'] !== '')
-            <input type="hidden" name="status" value="{{ $scope['status'] }}">
-        @endif
+        <div class="mb-3">
+            <label class="form-label" for="distribution-data-types">Lead type filter</label>
+            @php($selectedLeadTypes = array_map('strval', old('lead_types', $scope['lead_types'] ?? ($scope['status'] !== '' ? [$scope['status']] : []))))
+            <select class="form-select" id="distribution-data-types" name="lead_types[]" multiple size="4">
+                @foreach(\App\Models\Data::DATA_TYPE_COLORS as $dataType => $color)
+                    <option value="{{ $dataType }}" @selected(in_array($dataType, $selectedLeadTypes, true))>{{ $dataType }}</option>
+                @endforeach
+            </select>
+            <div class="form-text">Select one or more lead types. Leave empty to include every type.</div>
+        </div>
         @if($scope['search'] !== '')
             <input type="hidden" name="search" value="{{ $scope['search'] }}">
         @endif
+
+        <div class="mb-3">
+            <label class="form-label" for="distribution-industry-ids">Industries</label>
+            @php($selectedIndustries = array_map('strval', old('industry_ids', $scope['industries'] ?? [])))
+            <select class="form-select" id="distribution-industry-ids" name="industry_ids[]" multiple size="6">
+                @foreach($industries as $industry)
+                    <option value="{{ $industry->id }}" @selected(in_array((string) $industry->id, $selectedIndustries, true))>{{ $industry->name }}</option>
+                @endforeach
+                <option value="unassigned" @selected(in_array('unassigned', $selectedIndustries, true))>Unassigned industry</option>
+            </select>
+            <div class="form-text">Choose one or more industries. Clear all choices to include every industry. Preview allocation to refresh the matching record count.</div>
+        </div>
 
         @if($isSuperAdmin)
             <div class="border rounded p-3 mb-3">
@@ -99,12 +118,13 @@
         </div>
 
         @if($scope['city'] !== null)
+            @php($defaultAllocationMode = old('allocation_mode', $distributionInput['allocation_mode'] ?? (($scope['unallocated'] ?? false) ? 'count' : 'all')))
             <div class="row g-3">
                 <div class="col-md-5">
                     <label class="form-label" for="distribution-allocation-mode">Quantity</label>
                     <select class="form-select" id="distribution-allocation-mode" name="allocation_mode" required>
-                        <option value="all" @selected(old('allocation_mode', $distributionInput['allocation_mode'] ?? 'all') === 'all')>All matching data</option>
-                        <option value="count" @selected(old('allocation_mode', $distributionInput['allocation_mode'] ?? null) === 'count')>Specific number</option>
+                        <option value="all" @selected($defaultAllocationMode === 'all')>All matching data</option>
+                        <option value="count" @selected($defaultAllocationMode === 'count')>Specific number</option>
                     </select>
                 </div>
                 <div class="col-md-4" data-distribution-count-field>
@@ -115,9 +135,9 @@
                         name="count"
                         type="number"
                         min="1"
-                        max="{{ $scopeCount }}"
+                        required
                         value="{{ old('count', $distributionInput['count'] ?? '') }}"
-                        placeholder="Up to {{ $scopeCount }}"
+                        placeholder="Enter number of records"
                     >
                 </div>
             </div>

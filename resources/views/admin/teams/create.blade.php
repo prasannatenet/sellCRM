@@ -24,7 +24,7 @@
                             @foreach($availableEmployees as $employee)
                                 <option
                                     value="{{ $employee->id }}"
-                                    data-can-data="{{ $employee->designation_handles_team ? 'true' : 'false' }}"
+                                    data-can-lead="{{ $employee->designation_handles_team ? 'true' : 'false' }}"
                                     {{ in_array($employee->id, old('employee_ids', [])) ? 'selected' : '' }}
                                 >
                                     {{ $employee->name }}{{ $employee->employee_id ? ' ('.$employee->employee_id.')' : '' }}

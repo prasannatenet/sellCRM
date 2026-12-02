@@ -7,10 +7,41 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Builder;
 use App\Models\User;
+use App\Services\BusinessCodeService;
 
 class Data extends Model
 {
     protected $table = 'data';
+
+    protected static function booted(): void
+    {
+        static::creating(function (Data $data): void {
+            if (! filled($data->business_code)) {
+                $data->business_code = app(BusinessCodeService::class)->next(
+                    filled($data->industry_id) ? (int) $data->industry_id : null,
+                    filled($data->city_id) ? (int) $data->city_id : null,
+                );
+            }
+
+            $data->business_name_normalized = app(BusinessCodeService::class)
+                ->normalizedBusinessName((string) $data->business_name);
+            $data->business_industry_key = $data->industry_id ?? 0;
+            $data->business_city_key = $data->city_id ?? 0;
+        });
+
+        static::updating(function (Data $data): void {
+            if ($data->isDirty('business_code')) {
+                $data->business_code = $data->getOriginal('business_code');
+            }
+
+            if ($data->isDirty(['business_name', 'industry_id', 'city_id'])) {
+                $data->business_name_normalized = app(BusinessCodeService::class)
+                    ->normalizedBusinessName((string) $data->business_name);
+                $data->business_industry_key = $data->industry_id ?? 0;
+                $data->business_city_key = $data->city_id ?? 0;
+            }
+        });
+    }
 
     public const DATA_TYPE_COLORS = [
         'No Leads' => '#6c757d',
@@ -43,6 +74,8 @@ class Data extends Model
         'instagram',
         'email',
         'data_type',
+        'project_quotation',
+        'client_amount',
         'meeting_start_date',
         'meeting_due_date',
         'notes',
@@ -62,6 +95,7 @@ class Data extends Model
             'data_month' => 'date',
             'visibility_from' => 'date',
             'visibility_until' => 'date',
+            'client_amount' => 'decimal:2',
         ];
     }
 

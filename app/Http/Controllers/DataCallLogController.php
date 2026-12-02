@@ -17,6 +17,9 @@ class DataCallLogController extends Controller
 
         $sharedByTeamMember = $user->isTeamLeader() && EmployeeDataActivity::query()
             ->where('data_id', $data->id)->where('event_type', 'lead_shared')
+            ->where(function ($shared) use ($user): void {
+                $shared->where('recipient_user_id', $user->id)->orWhereNull('recipient_user_id');
+            })
             ->whereHas('user', fn ($member) => $member->whereHas('teamMemberships', fn ($membership) => $membership
                 ->where('is_active', true)->whereHas('team', fn ($team) => $team
                     ->where('is_active', true)->where('leader_id', $user->id))))
@@ -67,7 +70,8 @@ class DataCallLogController extends Controller
         $user = $request->user();
         $designation = strtolower((string) ($user->designationRecord?->name ?? $user->designation));
         abort_unless($user->isSuperAdmin() || in_array($user->role, ['admin', 'head'], true)
-            || str_contains($designation, 'admin') || str_contains($designation, 'head'), 403);
+            || $user->isTeamLeader() || str_contains($designation, 'admin') || str_contains($designation, 'head')
+            || str_contains($designation, 'bdm'), 403);
         abort_unless(Data::query()->whereKey($callLog->data_id)->visibleTo($user)->exists(), 404);
 
         $validated = $request->validate([

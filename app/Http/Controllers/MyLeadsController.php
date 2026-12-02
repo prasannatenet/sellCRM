@@ -8,59 +8,89 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class MyLeadsController extends Controller
 {
-    private const TRACKED_TYPES = ['Qualified Leads', 'Cold Leads', 'Warm Leads'];
-
     public function index(Request $request): View
     {
         $user = $request->user();
         $this->authorizeWorkforce($user);
         abort_unless($user->hasPermission('data') || $user->hasPermission('calls') || $user->isTeamLeader(), 403);
+        $trackedTypes = $this->trackedLeadTypes();
+        $canManageLeadSharing = $user->canShareLeads();
 
         $teamIds = $user->isTeamLeader() ? $user->ledTeams()->where('is_active', true)->pluck('id') : collect();
         $employeeIds = $user->isTeamLeader() ? $this->activeMemberIds($teamIds) : collect([$user->id]);
         $leadTypeChanges = EmployeeDataActivity::query()
-            ->whereIn('user_id', $employeeIds)->where('event_type', 'lead_type')->select('data_id')->distinct();
+            ->whereIn('user_id', $employeeIds)->where('event_type', 'lead_type')
+            ->whereIn('data_type', $trackedTypes)->select('data_id')->distinct();
         $sharedLeads = EmployeeDataActivity::query()
-            ->whereIn('user_id', $employeeIds)->where('event_type', 'lead_shared')->select('data_id')->distinct();
+            ->where('event_type', 'lead_shared')
+            ->where(function (Builder $shared) use ($user, $employeeIds): void {
+                $shared->where('recipient_user_id', $user->id)
+                    ->orWhere(fn (Builder $legacy) => $legacy->whereNull('recipient_user_id')->whereIn('user_id', $employeeIds));
+            })->select('data_id')->distinct();
+        $pendingRequests = $user->isTeamLeader() && $canManageLeadSharing
+            ? EmployeeDataActivity::query()
+                ->where('event_type', 'lead_share_requested')
+                ->where('recipient_user_id', $user->id)
+                ->whereHas('data', fn (Builder $data) => $data->visibleTo($user))
+                ->with(['data:id,business_name,business_code,data_type,owner_id,industry_id,city_id', 'user:id,name'])
+                ->latest('occurred_at')
+                ->paginate(20, ['*'], 'requests_page')
+            : collect();
 
-        $leadsQuery = Data::query()->whereIn('data_type', self::TRACKED_TYPES)->visibleTo($user);
+        $leadsQuery = Data::query()->visibleTo($user);
 
         if ($user->isTeamLeader()) {
-            $leadsQuery->whereIn('id', $sharedLeads)->where(function (Builder $query) use ($employeeIds, $teamIds): void {
-                $query->whereIn('owner_id', $employeeIds)->orWhereIn('allocated_team_id', $teamIds);
-            });
+            $leadsQuery->whereIn('id', $sharedLeads)->whereIn('id', $leadTypeChanges);
         } else {
-            $this->employeeDataScope($leadsQuery, $user)->whereIn('id', $leadTypeChanges);
+            $leadsQuery->whereIn('id', $leadTypeChanges);
         }
 
         $statusTotals = (clone $leadsQuery)->selectRaw('data_type, COUNT(*) as total')->groupBy('data_type')->pluck('total', 'data_type');
-        $shareableTotal = ! $user->isTeamLeader() && $user->teamMemberships()
-            ->where('is_active', true)->whereHas('team', fn (Builder $team) => $team->where('is_active', true)->whereNotNull('leader_id'))
-            ->exists() ? (clone $leadsQuery)->count() : 0;
-        $sharedTotal = $shareableTotal > 0
-            ? EmployeeDataActivity::query()->where('user_id', $user->id)->where('event_type', 'lead_shared')
-                ->whereIn('data_id', (clone $leadsQuery)->select('id'))->distinct('data_id')->count('data_id')
-            : 0;
+        $teamIdsForSharing = ! $user->isTeamLeader()
+            ? $user->teamMemberships()->where('is_active', true)->whereHas('team', fn (Builder $team) => $team->where('is_active', true))->pluck('team_id')
+            : collect();
+        $shareRecipients = ! $user->isTeamLeader()
+            ? User::query()->where('is_active', true)
+                ->whereHas('ledTeams', fn (Builder $team) => $team->where('is_active', true)->whereIn('id', $teamIdsForSharing))
+                ->orderBy('name')->get(['id', 'name'])
+            : collect();
+        $eligibleLeadsQuery = clone $leadsQuery;
+        $shareableTotal = $canManageLeadSharing && $shareRecipients->isNotEmpty() ? $eligibleLeadsQuery->count() : 0;
+        $alreadyRequestedIds = $shareableTotal > 0
+            ? EmployeeDataActivity::query()->where('user_id', $user->id)
+                ->whereIn('event_type', ['lead_share_requested', 'lead_shared'])
+                ->whereIn('data_id', (clone $eligibleLeadsQuery)->select('id'))
+                ->pluck('data_id')->map(fn ($id): int => (int) $id)->unique()->all()
+            : [];
+        $sharedTotal = count($alreadyRequestedIds);
         $leads = $leadsQuery->with(['industry:id,name', 'city:id,name', 'owner:id,name'])
             ->orderBy('data_type')->orderBy('business_name')->paginate(25)->withQueryString();
         $pageLeadIds = $leads->getCollection()->modelKeys();
-        $sharedIds = EmployeeDataActivity::query()->whereIn('user_id', $employeeIds)
-            ->where('event_type', 'lead_shared')->whereIn('data_id', $pageLeadIds)
-            ->pluck('data_id')->map(fn ($id): int => (int) $id)->unique()->all();
+        $shareStatuses = EmployeeDataActivity::query()
+            ->where('user_id', $user->id)
+            ->whereIn('event_type', ['lead_share_requested', 'lead_shared'])
+            ->whereIn('data_id', $pageLeadIds)
+            ->orderByDesc('occurred_at')->orderByDesc('id')
+            ->get(['data_id', 'event_type'])
+            ->unique('data_id')
+            ->mapWithKeys(fn (EmployeeDataActivity $activity): array => [(int) $activity->data_id => $activity->event_type]);
 
         return view('my-leads.index', [
             'leads' => $leads,
             'statusTotals' => $statusTotals,
             'totalLeads' => $statusTotals->sum(),
             'isTeamLeaderView' => $user->isTeamLeader(),
-            'canShareLeads' => $shareableTotal > 0,
+            'canShareLeads' => $canManageLeadSharing && $shareRecipients->isNotEmpty(),
+            'canManageLeadSharing' => $canManageLeadSharing,
             'shareableTotal' => $shareableTotal,
-            'unsharedTotal' => max(0, $shareableTotal - $sharedTotal),
-            'sharedIds' => $sharedIds,
+            'shareStatuses' => $shareStatuses,
+            'pendingRequests' => $pendingRequests,
+            'shareRecipients' => $shareRecipients,
         ]);
     }
 
@@ -68,34 +98,79 @@ class MyLeadsController extends Controller
     {
         $user = $request->user();
         $this->authorizeWorkforce($user);
+        abort_unless($user->canShareLeads(), 403, 'Your designation does not have permission to request lead sharing.');
         abort_if($user->isTeamLeader(), 403);
         abort_unless($user->teamMemberships()->where('is_active', true)
             ->whereHas('team', fn (Builder $team) => $team->where('is_active', true)->whereNotNull('leader_id'))->exists(), 403,
         );
 
+        $validated = $request->validate([
+            'data_id' => ['required', 'integer', 'exists:data,id'],
+            'recipient_user_id' => ['required', 'integer', 'exists:users,id'],
+        ]);
+        $teamIds = $user->teamMemberships()->where('is_active', true)
+            ->whereHas('team', fn (Builder $team) => $team->where('is_active', true))->pluck('team_id');
+        $recipient = User::query()->whereKey($validated['recipient_user_id'])->where('is_active', true)
+            ->whereHas('ledTeams', fn (Builder $team) => $team->where('is_active', true)->whereIn('id', $teamIds))
+            ->firstOrFail();
+
+        $trackedTypes = $this->trackedLeadTypes();
         $leadTypeChanges = EmployeeDataActivity::query()->where('user_id', $user->id)
-            ->where('event_type', 'lead_type')->select('data_id')->distinct();
-        $eligibleLeads = Data::query()->whereIn('data_type', self::TRACKED_TYPES)->visibleTo($user);
-        $this->employeeDataScope($eligibleLeads, $user)->whereIn('id', $leadTypeChanges);
+            ->where('event_type', 'lead_type')->whereIn('data_type', $trackedTypes)->select('data_id')->distinct();
+        $eligibleLeads = Data::query()->visibleTo($user);
+        $eligibleLeads->whereKey($validated['data_id'])
+            ->whereIn('id', $leadTypeChanges)
+            ->whereIn('data_type', $trackedTypes);
         $leadIds = $eligibleLeads->pluck('id');
 
-        $alreadyShared = EmployeeDataActivity::query()->where('user_id', $user->id)
-            ->where('event_type', 'lead_shared')->whereIn('data_id', $leadIds)->pluck('data_id')->map(fn ($id): int => (int) $id)->all();
-        $newShares = 0;
-        foreach ($leadIds as $leadId) {
-            EmployeeDataActivity::query()->firstOrCreate([
-                'user_id' => $user->id,
-                'data_id' => $leadId,
-                'event_type' => 'lead_shared',
-            ], ['occurred_at' => now()]);
-            if (! in_array((int) $leadId, $alreadyShared, true)) {
-                $newShares++;
-            }
-        }
+        $alreadyRequested = EmployeeDataActivity::query()->where('user_id', $user->id)
+            ->whereIn('event_type', ['lead_share_requested', 'lead_shared'])->whereIn('data_id', $leadIds)
+            ->pluck('data_id')->map(fn ($id): int => (int) $id)->all();
+        $newRequests = 0;
+        DB::transaction(function () use ($leadIds, $alreadyRequested, $user, $recipient, &$newRequests): void {
+            foreach ($leadIds as $leadId) {
+                if (in_array((int) $leadId, $alreadyRequested, true)) {
+                    continue;
+                }
 
-        return back()->with('success', $leadIds->count()
-            ? ($newShares ? $newShares.' new lead(s) shared with your team leader.' : 'All eligible leads are already shared with your team leader.')
-            : 'There are no eligible leads to share.');
+                EmployeeDataActivity::query()->create([
+                    'user_id' => $user->id,
+                    'data_id' => $leadId,
+                    'event_type' => 'lead_share_requested',
+                    'recipient_user_id' => $recipient->id,
+                    'occurred_at' => now(),
+                ]);
+                $newRequests++;
+            }
+        });
+
+        return back()->with($newRequests ? 'success' : 'info', $leadIds->count()
+            ? ($newRequests ? 'Lead sent to '.$recipient->name.' for approval.' : 'This lead already has a share request.')
+            : 'This lead is no longer eligible to send for approval.');
+    }
+
+    public function approve(Request $request, EmployeeDataActivity $activity): RedirectResponse
+    {
+        $user = $request->user();
+        $this->authorizeWorkforce($user);
+        abort_unless($user->isTeamLeader(), 403);
+        abort_unless($user->canShareLeads(), 403, 'Your designation does not have permission to approve lead sharing.');
+        abort_unless($activity->event_type === 'lead_share_requested' && (int) $activity->recipient_user_id === (int) $user->id, 404);
+
+        $data = Data::query()->whereKey($activity->data_id)->visibleTo($user)->firstOrFail();
+        abort_unless(in_array($data->data_type, $this->trackedLeadTypes(), true), 422, 'This lead no longer has a shareable lead type.');
+
+        DB::transaction(function () use ($activity, $user): void {
+            $lockedRequest = EmployeeDataActivity::query()->whereKey($activity->id)->lockForUpdate()->firstOrFail();
+            abort_unless($lockedRequest->event_type === 'lead_share_requested'
+                && (int) $lockedRequest->recipient_user_id === (int) $user->id, 404);
+            $lockedRequest->update([
+                'event_type' => 'lead_shared',
+                'occurred_at' => now(),
+            ]);
+        });
+
+        return back()->with('success', 'Lead approved and added to your shared team leads.');
     }
 
     private function activeMemberIds($teamIds)
@@ -115,18 +190,9 @@ class MyLeadsController extends Controller
             ->pluck('id');
     }
 
-    private function employeeDataScope(Builder $query, User $user): Builder
+    private function trackedLeadTypes(): array
     {
-        return $query->where(function (Builder $query) use ($user): void {
-            $query->where('owner_id', $user->id)
-                ->orWhereHas('allocatedTeam', fn (Builder $team) => $team
-                    ->where('is_active', true)
-                    ->where(function (Builder $team) use ($user): void {
-                        $team->where('leader_id', $user->id)
-                            ->orWhereHas('members', fn (Builder $members) => $members
-                                ->where('user_id', $user->id)->where('is_active', true));
-                    }));
-        });
+        return array_values(array_diff(array_keys(Data::DATA_TYPE_COLORS), ['No Leads', 'Unreliable Data']));
     }
 
     private function authorizeWorkforce(User $user): void

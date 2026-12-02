@@ -7,7 +7,7 @@
         <p class="text-secondary mb-0">{{ $scopeLabel }}</p>
     </div>
     @if($returnToAllocations ?? false)
-        <a href="{{ route('data.distribution.allocations', array_filter(['month' => $scope['month'] === 'unassigned' ? null : $scope['month'], 'search' => $scope['search'] ?: null], fn ($value) => $value !== null)) }}" class="btn btn-light">
+        <a href="{{ route('data.distribution.allocations', array_filter(['month' => in_array($scope['month'], ['unassigned', 'all'], true) ? null : $scope['month'], 'industry' => $scope['industry'], 'city' => $scope['city'], 'unallocated' => ($scope['unallocated'] ?? false) ? 1 : null, 'search' => $scope['search'] ?: null], fn ($value) => $value !== null)) }}" class="btn btn-light">
             <i class="bi bi-arrow-left me-1"></i> Back to allocations
         </a>
     @else

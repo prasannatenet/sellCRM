@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Data;
+use App\Models\EmployeeDataActivity;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,20 +18,53 @@ class DataDistributionService
     {
         $query = Data::query();
 
-        if (! $user->isSuperAdmin()) {
+        if ($scope['unallocated'] ?? false) {
+            $query->whereNull('allocated_team_id');
+
+            if ($user->isSuperAdmin()) {
+                $query->where(function (Builder $query): void {
+                    $query->whereNull('owner_id')
+                        ->orWhereHas('owner', fn (Builder $ownerQuery) => $ownerQuery->whereNotIn('role', [
+                            User::ROLE_EMPLOYEE,
+                            User::ROLE_TEAM_LEADER,
+                        ]));
+                });
+            } else {
+                $query->where('owner_id', $user->getKey());
+            }
+        } elseif (! $user->isSuperAdmin()) {
             $query->where('owner_id', $user->getKey());
         }
 
-        if ($scope['month'] === 'unassigned') {
-            $query->whereNull('data_month');
-        } else {
-            $monthStart = Carbon::createFromFormat('!Y-m', $scope['month']);
-            $query
-                ->where('data_month', '>=', $monthStart->format('Y-m-d'))
-                ->where('data_month', '<', $monthStart->copy()->addMonth()->format('Y-m-d'));
+        if ($scope['month'] !== 'all') {
+            if ($scope['month'] === 'unassigned') {
+                $query->whereNull('data_month');
+            } else {
+                $monthStart = Carbon::createFromFormat('!Y-m', $scope['month']);
+                $query
+                    ->where('data_month', '>=', $monthStart->format('Y-m-d'))
+                    ->where('data_month', '<', $monthStart->copy()->addMonth()->format('Y-m-d'));
+            }
         }
 
-        if ($scope['industry'] !== null) {
+        if (($scope['industries'] ?? []) !== []) {
+            $industryIds = collect($scope['industries']);
+            $query->where(function (Builder $industryQuery) use ($industryIds): void {
+                $assignedIds = $industryIds->reject(fn ($industryId) => $industryId === 'unassigned')->all();
+
+                if ($assignedIds !== []) {
+                    $industryQuery->whereIn('industry_id', $assignedIds);
+                }
+
+                if ($industryIds->contains('unassigned')) {
+                    if ($assignedIds !== []) {
+                        $industryQuery->orWhereNull('industry_id');
+                    } else {
+                        $industryQuery->whereNull('industry_id');
+                    }
+                }
+            });
+        } elseif ($scope['industry'] !== null) {
             $scope['industry'] === 'unassigned'
                 ? $query->whereNull('industry_id')
                 : $query->where('industry_id', $scope['industry']);
@@ -42,7 +76,9 @@ class DataDistributionService
                 : $query->where('city_id', $scope['city']);
         }
 
-        if ($scope['status'] !== '') {
+        if (($scope['lead_types'] ?? []) !== []) {
+            $query->whereIn('data_type', $scope['lead_types']);
+        } elseif ($scope['status'] !== '') {
             $query->where('data_type', $scope['status']);
         }
 
@@ -128,12 +164,13 @@ class DataDistributionService
 
         $recipientIndex = 0;
         $allocatedCount = 0;
-        $recordColumns = $includeRecordDetails ? ['id', 'business_name'] : ['id'];
+        $recordColumns = $includeRecordDetails ? ['id', 'business_name', 'business_code', 'owner_id'] : ['id', 'owner_id'];
         $allocatedTeamId = $distribution['target_type'] === 'team'
             ? (int) $distribution['team_id']
             : null;
         $visibilityFrom = $distribution['visibility_from'];
         $visibilityUntil = $distribution['visibility_until'];
+        $assignedByUserId = (int) $user->getKey();
 
         if ($distribution['allocation_mode'] === 'count') {
             $requestedCount = (int) $distribution['count'];
@@ -164,6 +201,7 @@ class DataDistributionService
                     $allocatedTeamId,
                     $visibilityFrom,
                     $visibilityUntil,
+                    $assignedByUserId,
                 );
             }
         } else {
@@ -185,6 +223,7 @@ class DataDistributionService
                 $allocatedTeamId,
                 $visibilityFrom,
                 $visibilityUntil,
+                $assignedByUserId,
             ): void {
                 $allocatedCount += $this->assignRecords(
                     $records,
@@ -196,6 +235,7 @@ class DataDistributionService
                     $allocatedTeamId,
                     $visibilityFrom,
                     $visibilityUntil,
+                    $assignedByUserId,
                 );
             });
         }
@@ -299,6 +339,7 @@ class DataDistributionService
         ?int $allocatedTeamId,
         string $visibilityFrom,
         string $visibilityUntil,
+        int $assignedByUserId,
     ): int {
         $assignments = [];
         $recordCount = 0;
@@ -311,6 +352,7 @@ class DataDistributionService
                 $allocations[$recipientId]['data'][] = [
                     'id' => (int) $record->id,
                     'business_name' => $record->business_name,
+                    'business_code' => $record->business_code,
                 ];
             }
             $recipientIndex++;
@@ -318,6 +360,7 @@ class DataDistributionService
         }
 
         if ($persist) {
+            $recordsById = collect($records)->keyBy('id');
             foreach ($assignments as $recipientId => $ids) {
                 Data::query()
                     ->whereIn('id', $ids)
@@ -328,6 +371,20 @@ class DataDistributionService
                         'visibility_until' => $visibilityUntil,
                         'updated_at' => now(),
                     ]);
+            }
+
+            foreach ($assignments as $recipientId => $ids) {
+                foreach ($ids as $dataId) {
+                    $record = $recordsById->get($dataId);
+                    EmployeeDataActivity::query()->create([
+                        'user_id' => $assignedByUserId,
+                        'data_id' => $dataId,
+                        'event_type' => 'lead_assigned',
+                        'recipient_user_id' => $recipientId,
+                        'source_user_id' => $record?->owner_id,
+                        'occurred_at' => now(),
+                    ]);
+                }
             }
         }
 

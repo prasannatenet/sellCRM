@@ -1222,21 +1222,22 @@
         $canViewImports = $crmUser->hasPermission('imports');
         $canViewTeams = $crmUser->isSuperAdmin() && $crmUser->hasPermission('teams');
         $canViewEmployees = $crmUser->isSuperAdmin() && $crmUser->hasPermission('employees');
+        $designationAccessName = strtolower((string) ($crmUser->designationRecord?->name ?? $crmUser->designation));
+        $isAdminOrHead = $crmUser->isSuperAdmin()
+            || in_array($crmUser->role, ['admin', 'head'], true)
+            || str_contains($designationAccessName, 'admin')
+            || str_contains($designationAccessName, 'head');
         $canViewMyTeam = ($crmUser->isSuperAdmin() && \App\Models\User::unassignedEmployees()->exists()) || (
             $crmUser->isTeamLeader()
             && (! $crmUser->designationRecord?->permissions_configured || $crmUser->hasPermission('teams'))
             && $crmUser->ledTeamsWithActiveMembers()->exists()
         );
-        $canViewReports = $crmUser->hasPermission('reports');
+        $canViewReports = $isAdminOrHead || $crmUser->isTeamLeader() || $crmUser->hasPermission('reports');
         $canViewLiveActivity = $crmUser->isSuperAdmin() || $crmUser->isTeamLeader();
         $canViewNotifications = $crmUser->hasPermission('notifications');
         $canViewSettings = $crmUser->hasPermission('settings');
         $canViewAuditLogs = $crmUser->hasPermission('audit_logs');
-        $callDetailsDesignation = strtolower((string) ($crmUser->designationRecord?->name ?? $crmUser->designation));
-        $canCaptureCallDetails = $crmUser->isSuperAdmin()
-            || in_array($crmUser->role, ['admin', 'head'], true)
-            || str_contains($callDetailsDesignation, 'admin')
-            || str_contains($callDetailsDesignation, 'head');
+        $canCaptureCallDetails = $isAdminOrHead;
     @endphp
     <aside class="crm-sidebar" id="crm-sidebar" aria-label="Main navigation">
         <div class="crm-brand">
@@ -1263,9 +1264,12 @@
                     @endif
                 </div>
             @endif
-            @if($canViewData || $canViewFollowUps || $canViewCalls || $canViewImports)
+            @if($canViewData || $canViewFollowUps || $canViewCalls || $canViewImports || $isAdminOrHead)
                 <div class="crm-nav-group">
                     <div class="crm-nav-heading">Sales</div>
+                    @if($isAdminOrHead)
+                        <a href="{{ route('admin.leads.index') }}" class="{{ request()->routeIs('admin.leads.*') ? 'active' : '' }}"><i class="bi bi-person-lines-fill"></i> Leads</a>
+                    @endif
                     @if($canViewData)
                         <a href="{{ route('data.index') }}" class="{{ request()->routeIs('data.index') ? 'active' : '' }}"><i
                                 class="bi bi-people"></i> Data</a>

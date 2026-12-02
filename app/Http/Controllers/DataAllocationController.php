@@ -26,6 +26,11 @@ class DataAllocationController extends Controller
                 'integer',
                 Rule::exists('teams', 'id')->whereNull('deleted_at'),
             ],
+            'industry' => ['nullable', 'regex:/^(?:[1-9]\d*|unassigned)$/'],
+            'city' => ['nullable', 'regex:/^(?:[1-9]\d*|unassigned)$/'],
+            'unallocated' => ['nullable', 'in:1'],
+            'lead_types' => ['nullable', 'array'],
+            'lead_types.*' => ['required', 'distinct', Rule::in(array_keys(Data::DATA_TYPE_COLORS))],
             'search' => ['nullable', 'string', 'max:100'],
         ]);
         $user = $request->user();
@@ -69,10 +74,56 @@ class DataAllocationController extends Controller
                 $query
                     ->where('business_name', 'like', $pattern)
                     ->orWhere('contact_name', 'like', $pattern)
+                    ->orWhere('phone_number', 'like', $pattern)
+                    ->orWhere('business_number', 'like', $pattern)
+                    ->orWhere('email', 'like', $pattern)
                     ->orWhereHas('owner', fn (Builder $ownerQuery) => $ownerQuery
                         ->where('name', 'like', $pattern)
                         ->orWhere('employee_id', 'like', $pattern));
             });
+        }
+
+        $leadTypes = array_values($validated['lead_types'] ?? []);
+        if ($leadTypes !== []) {
+            $query->whereIn('data_type', $leadTypes);
+        }
+
+        $unallocatedQuery = Data::query()
+            ->visibleTo($user)
+            ->whereNull('allocated_team_id');
+        if ($user->isSuperAdmin()) {
+            $unallocatedQuery->where(function (Builder $query): void {
+                $query->whereNull('owner_id')
+                    ->orWhereHas('owner', fn (Builder $ownerQuery) => $ownerQuery->whereNotIn('role', [
+                        User::ROLE_EMPLOYEE,
+                        User::ROLE_TEAM_LEADER,
+                    ]));
+            });
+        } else {
+            $unallocatedQuery->where('owner_id', $user->getKey());
+        }
+        if (filled($validated['month'] ?? null)) {
+            $monthStart = Carbon::createFromFormat('!Y-m', $validated['month']);
+            $unallocatedQuery
+                ->where('data_month', '>=', $monthStart->format('Y-m-d'))
+                ->where('data_month', '<', $monthStart->copy()->addMonth()->format('Y-m-d'));
+        }
+        if ($search !== '') {
+            $unallocatedQuery->where(function (Builder $query) use ($search): void {
+                $pattern = '%'.$search.'%';
+                $query
+                    ->where('business_name', 'like', $pattern)
+                    ->orWhere('contact_name', 'like', $pattern)
+                    ->orWhere('phone_number', 'like', $pattern)
+                    ->orWhere('business_number', 'like', $pattern)
+                    ->orWhere('email', 'like', $pattern)
+                    ->orWhereHas('owner', fn (Builder $ownerQuery) => $ownerQuery
+                        ->where('name', 'like', $pattern)
+                        ->orWhere('employee_id', 'like', $pattern));
+            });
+        }
+        if ($leadTypes !== []) {
+            $unallocatedQuery->whereIn('data_type', $leadTypes);
         }
 
         $teamFolderRows = (clone $query)
@@ -135,32 +186,109 @@ class DataAllocationController extends Controller
             $query->where('data.allocated_team_id', $selectedTeam->getKey());
         }
 
-        $totalAssigned = $selectedEmployee
-            ? (clone $employeeQuery)->count()
-            : ($selectedTeam ? (clone $query)->count() : 0);
+        $isUnallocatedFolder = ($validated['unallocated'] ?? null) === '1';
+        abort_if($isUnallocatedFolder && ($selectedEmployee !== null || $selectedTeam !== null), 404);
+        $selectedFolderQuery = $isUnallocatedFolder
+            ? clone $unallocatedQuery
+            : ($selectedEmployee ? clone $employeeQuery : ($selectedTeam ? clone $query : null));
+        $totalAssigned = $selectedFolderQuery ? (clone $selectedFolderQuery)->count() : 0;
         $employeeFolderCount = (int) $folderRows->sum('data_count');
         $teams = Team::query()
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name']);
-        $recordQuery = $selectedEmployee ? $employeeQuery : $query;
-        $records = $selectedEmployee === null && $selectedTeam === null
-            ? null
-            : $recordQuery->with([
-                'owner:id,name,employee_id,role',
-                'owner.teams' => fn (BelongsToMany $teamQuery) => $teamQuery
-                    ->where('teams.is_active', true)
-                    ->where('team_members.is_active', true),
-                'owner.ledTeams' => fn (HasMany $teamQuery) => $teamQuery
-                    ->where('is_active', true),
-                'industry:id,name',
-                'city:id,name,state_id',
-                'city.state:id,name',
-            ])
-                ->orderBy('owner_id')
-                ->orderBy('id')
-                ->paginate(50)
-                ->withQueryString();
+
+        $selectedIndustry = $validated['industry'] ?? null;
+        $selectedCity = $validated['city'] ?? null;
+        abort_if($selectedFolderQuery === null && ($selectedIndustry !== null || $selectedCity !== null), 404);
+        abort_if($selectedIndustry === null && $selectedCity !== null, 404);
+
+        $industryFolders = collect();
+        $unassignedIndustryCount = 0;
+        $cityFolders = collect();
+        $unassignedCityCount = 0;
+        $selectedIndustryLabel = null;
+        $selectedCityLabel = null;
+        $records = null;
+
+        if ($selectedFolderQuery !== null) {
+            $industryFolders = (clone $selectedFolderQuery)
+                ->whereNotNull('data.industry_id')
+                ->join('industries as allocation_industries', 'allocation_industries.id', '=', 'data.industry_id')
+                ->select(['allocation_industries.id as industry_id', 'allocation_industries.name as industry_name'])
+                ->selectRaw('COUNT(data.id) as data_count')
+                ->groupBy('allocation_industries.id', 'allocation_industries.name')
+                ->orderBy('allocation_industries.name')
+                ->get()
+                ->map(fn ($industry): array => [
+                    'industry' => (string) $industry->industry_id,
+                    'label' => $industry->industry_name,
+                    'count' => (int) $industry->data_count,
+                ]);
+            $unassignedIndustryCount = (clone $selectedFolderQuery)->whereNull('data.industry_id')->count();
+
+            if ($selectedIndustry !== null) {
+                if ($selectedIndustry === 'unassigned') {
+                    $selectedIndustryLabel = 'Unassigned industry';
+                    $industryQuery = (clone $selectedFolderQuery)->whereNull('data.industry_id');
+                } else {
+                    $industryFolder = $industryFolders->firstWhere('industry', $selectedIndustry);
+                    abort_if($industryFolder === null, 404);
+                    $selectedIndustryLabel = $industryFolder['label'];
+                    $industryQuery = (clone $selectedFolderQuery)->where('data.industry_id', $selectedIndustry);
+                }
+                $totalAssigned = (clone $industryQuery)->count();
+
+                $cityFolders = (clone $industryQuery)
+                    ->whereNotNull('data.city_id')
+                    ->join('cities as allocation_cities', 'allocation_cities.id', '=', 'data.city_id')
+                    ->join('states as allocation_states', 'allocation_states.id', '=', 'allocation_cities.state_id')
+                    ->select([
+                        'allocation_cities.id as city_id',
+                        'allocation_cities.name as city_name',
+                        'allocation_states.name as state_name',
+                    ])
+                    ->selectRaw('COUNT(data.id) as data_count')
+                    ->groupBy('allocation_cities.id', 'allocation_cities.name', 'allocation_states.name')
+                    ->orderBy('allocation_cities.name')
+                    ->get()
+                    ->map(fn ($city): array => [
+                        'city' => (string) $city->city_id,
+                        'label' => "{$city->city_name}, {$city->state_name}",
+                        'count' => (int) $city->data_count,
+                    ]);
+                $unassignedCityCount = (clone $industryQuery)->whereNull('data.city_id')->count();
+
+                if ($selectedCity !== null) {
+                    if ($selectedCity === 'unassigned') {
+                        $selectedCityLabel = 'Unassigned city';
+                        $industryQuery->whereNull('data.city_id');
+                    } else {
+                        $cityFolder = $cityFolders->firstWhere('city', $selectedCity);
+                        abort_if($cityFolder === null, 404);
+                        $selectedCityLabel = $cityFolder['label'];
+                        $industryQuery->where('data.city_id', $selectedCity);
+                    }
+
+                    $totalAssigned = (clone $industryQuery)->count();
+                    $records = $industryQuery
+                        ->with([
+                            'owner:id,name,employee_id,role',
+                            'owner.teams' => fn (BelongsToMany $teamQuery) => $teamQuery
+                                ->where('teams.is_active', true)
+                                ->where('team_members.is_active', true),
+                            'owner.ledTeams' => fn (HasMany $teamQuery) => $teamQuery->where('is_active', true),
+                            'industry:id,name',
+                            'city:id,name,state_id',
+                            'city.state:id,name',
+                        ])
+                        ->orderBy('owner_id')
+                        ->orderBy('id')
+                        ->paginate(50)
+                        ->withQueryString();
+                }
+            }
+        }
 
         return view('data.allocations', [
             'records' => $records,
@@ -168,15 +296,27 @@ class DataAllocationController extends Controller
             'teamFolders' => $teamFolderRows,
             'selectedEmployee' => $selectedEmployee,
             'selectedTeam' => $selectedTeam,
+            'isUnallocatedFolder' => $isUnallocatedFolder,
+            'unallocatedCount' => (clone $unallocatedQuery)->count(),
             'teams' => $teams,
             'employeeFolderCount' => $employeeFolderCount,
             'filters' => [
                 'month' => $validated['month'] ?? '',
                 'employee_id' => $validated['employee_id'] ?? '',
                 'team_id' => $validated['team_id'] ?? '',
+                'unallocated' => $isUnallocatedFolder,
+                'lead_types' => $leadTypes,
                 'search' => $search,
             ],
             'totalAssigned' => $totalAssigned,
+            'industryFolders' => $industryFolders,
+            'unassignedIndustryCount' => $unassignedIndustryCount,
+            'cityFolders' => $cityFolders,
+            'unassignedCityCount' => $unassignedCityCount,
+            'selectedIndustry' => $selectedIndustry,
+            'selectedIndustryLabel' => $selectedIndustryLabel,
+            'selectedCity' => $selectedCity,
+            'selectedCityLabel' => $selectedCityLabel,
         ]);
     }
 

@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\IndustryController;
 use App\Http\Controllers\Admin\LocationController;
 use App\Http\Controllers\Admin\TeamController;
+use App\Http\Controllers\AdminConvertedLeadsController;
 use App\Http\Controllers\CallsController;
 use App\Http\Controllers\DataAllocationController;
 use App\Http\Controllers\DataController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\DataCallLogController;
 use App\Http\Controllers\DataDistributionController;
 use App\Http\Controllers\DataImportController;
 use App\Http\Controllers\DataNoteController;
+use App\Http\Controllers\LeadShareController;
 use App\Http\Controllers\EmployeeActivityController;
 use App\Http\Controllers\MyTeamController;
 use App\Http\Controllers\MyLeadsController;
@@ -32,7 +34,13 @@ Route::get('/dashboard', function () {
         abort_unless($user->hasPermission('dashboard'), 403);
     }
 
-    if ($user->isSuperAdmin()) {
+    $designationName = mb_strtolower((string) ($user->designationRecord?->name ?? $user->designation));
+    $isOrganizationAdmin = $user->isSuperAdmin()
+        || in_array($user->role, ['admin', 'head'], true)
+        || str_contains($designationName, 'admin')
+        || str_contains($designationName, 'head');
+
+    if ($isOrganizationAdmin) {
         return view('admin.dashboard');
     }
 
@@ -137,6 +145,8 @@ Route::middleware('auth')->get('/my-team', [MyTeamController::class, 'index'])
 Route::middleware('auth')->group(function (): void {
     Route::get('/my-leads', [MyLeadsController::class, 'index'])->name('my-leads.index');
     Route::post('/my-leads/share', [MyLeadsController::class, 'share'])->name('my-leads.share');
+    Route::post('/my-leads/share-requests/{activity}/approve', [MyLeadsController::class, 'approve'])
+        ->whereNumber('activity')->name('my-leads.share-requests.approve');
 });
 
 Route::middleware('auth')->group(function (): void {
@@ -149,6 +159,9 @@ Route::middleware('auth')->group(function (): void {
 });
 
 Route::middleware('auth')->get('/reports', [ReportsController::class, 'index'])->name('reports.index');
+Route::middleware('auth')->get('/admin/leads', [AdminConvertedLeadsController::class, 'index'])->name('admin.leads.index');
+Route::middleware('auth')->put('/admin/leads/{data}', [AdminConvertedLeadsController::class, 'update'])
+    ->whereNumber('data')->name('admin.leads.update');
 
 Route::middleware(['auth', 'permission:calls'])->get('/calls', [CallsController::class, 'index'])
     ->name('calls.index');
@@ -176,6 +189,8 @@ Route::middleware(['auth', 'permission:distribution'])->post('/data/distribution
 Route::middleware('auth')->patch('/data/{data}/data-type', [DataController::class, 'updateDataType'])
     ->whereNumber('data')
     ->name('data.data-type.update');
+Route::middleware('auth')->post('/data/{data}/share', [LeadShareController::class, 'store'])
+    ->whereNumber('data')->name('data.share');
 Route::middleware(['auth', 'permission:data'])->post('/data/{data}/notes', [DataNoteController::class, 'store'])
     ->whereNumber('data')->name('data.notes.store');
 Route::middleware(['auth', 'permission:data'])->get('/data/import-sample', [DataImportController::class, 'sample'])

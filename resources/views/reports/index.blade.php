@@ -5,8 +5,8 @@
 @section('content')
 <div class="container-fluid py-4">
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
-        <div><div class="text-uppercase small fw-semibold text-primary mb-1">Reporting</div><h1 class="h3 mb-1">Employee Performance</h1><p class="text-secondary mb-0">Lead assignments, qualified conversions, calls, and notes by employee.</p></div>
-        <span class="badge text-bg-light border">{{ number_format($employees->count()) }} employees</span>
+        <div><div class="text-uppercase small fw-semibold text-primary mb-1">{{ $reportScope }} Reporting</div><h1 class="h3 mb-1">{{ $reportScope === 'Your activity' ? 'My Performance' : 'Employee Performance' }}</h1><p class="text-secondary mb-0">Lead assignments, qualified conversions, calls, and notes {{ $reportScope === 'Organization-wide' ? 'by employee.' : ($reportScope === 'Your team' ? 'for you and your team.' : 'for your account.') }}</p></div>
+        <span class="badge text-bg-light border">{{ number_format($employees->count()) }} {{ $reportScope === 'Your activity' ? 'account' : 'employees' }}</span>
     </div>
 
     <div class="row g-3 mb-4">

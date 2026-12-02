@@ -6,6 +6,7 @@ use App\Models\City;
 use App\Models\Data;
 use App\Models\Industry;
 use App\Models\User;
+use App\Services\BusinessCodeService;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -120,9 +121,9 @@ class DataCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    public function preview(string $filePath, string $dataMonth, Industry $industry): array
+    public function preview(string $filePath, string $dataMonth, City $city, Industry $industry): array
     {
-        return $this->analyze($filePath, $dataMonth, $industry);
+        return $this->analyze($filePath, $dataMonth, $city, $industry);
     }
 
     /**
@@ -136,7 +137,7 @@ class DataCsvImportService
      */
     public function import(string $filePath, User $owner, string $dataMonth, City $city, Industry $industry): array
     {
-        $analysis = $this->analyze($filePath, $dataMonth, $industry);
+        $analysis = $this->analyze($filePath, $dataMonth, $city, $industry);
         $validRows = array_filter($analysis['rows'], fn (array $row): bool => $row['status'] === 'Ready');
 
         DB::transaction(function () use ($validRows, $owner, $city, $industry): void {
@@ -181,7 +182,7 @@ class DataCsvImportService
      *     rows: array<int, array<string, mixed>>
      * }
      */
-    private function analyze(string $filePath, string $dataMonth, Industry $industry): array
+    private function analyze(string $filePath, string $dataMonth, City $city, Industry $industry): array
     {
         $stream = fopen($filePath, 'rb');
 
@@ -249,6 +250,13 @@ class DataCsvImportService
         }
 
         $seenNumbers = $this->existingNumbers($sourceRows);
+        $existingBusinessNames = DB::table('data')
+            ->where('industry_id', $industry->id)
+            ->where('city_id', $city->id)
+            ->pluck('business_name_normalized')
+            ->mapWithKeys(fn ($name): array => [(string) $name => true])
+            ->all();
+        $businessCodeService = app(BusinessCodeService::class);
         $rows = [];
         $validCount = 0;
         $duplicateCount = 0;
@@ -270,6 +278,8 @@ class DataCsvImportService
                 $row['data']['business_number_normalized'],
             ]));
 
+            $normalizedBusinessName = $businessCodeService->normalizedBusinessName((string) $row['data']['business_name']);
+            $businessNameKey = $normalizedBusinessName;
             if (array_intersect($numbers, array_keys($seenNumbers)) !== []) {
                 $row['status'] = 'Duplicate';
                 $row['errors'][] = 'Phone Number or Business Number already exists.';
@@ -279,8 +289,20 @@ class DataCsvImportService
                 continue;
             }
 
+            if ($normalizedBusinessName !== '' && isset($existingBusinessNames[$businessNameKey])) {
+                $row['status'] = 'Duplicate';
+                $row['errors'][] = 'Business Name already exists for this industry and city.';
+                $duplicateCount++;
+                $rows[] = $row;
+
+                continue;
+            }
+
             foreach ($numbers as $number) {
                 $seenNumbers[$number] = true;
+            }
+            if ($normalizedBusinessName !== '') {
+                $existingBusinessNames[$businessNameKey] = true;
             }
 
             $row['status'] = 'Ready';
@@ -464,11 +486,20 @@ class DataCsvImportService
         $values = [];
         foreach ($headerMap as $index => $field) {
             if ($field !== null) {
-                $values[$field] = trim((string) ($csvRow[$index] ?? ''));
+                $values[$field] = trim($this->toUtf8((string) ($csvRow[$index] ?? '')));
             }
         }
 
         $rows[] = ['line' => $line, 'values' => $values];
+    }
+
+    private function toUtf8(string $value): string
+    {
+        if (mb_check_encoding($value, 'UTF-8')) {
+            return $value;
+        }
+
+        return mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
     }
 
     /**
@@ -639,6 +670,7 @@ class DataCsvImportService
                 'industry_id' => $industry->id,
                 'data_month' => $dataMonth,
                 'business_name' => $businessName,
+                'business_name_normalized' => app(BusinessCodeService::class)->normalizedBusinessName($businessName),
                 'contact_name' => $values['contact_name'] ?? null,
                 'phone_number' => $phoneNumber !== '' ? $phoneNumber : null,
                 'phone_number_normalized' => $normalizedPhone !== '' ? $normalizedPhone : null,

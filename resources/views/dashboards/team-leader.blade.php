@@ -60,7 +60,7 @@
                                     <td>
                                         <div class="business-cell">
                                             <span class="business-avatar">{{ strtoupper(substr($record->business_name ?: 'B', 0, 1)) }}</span>
-                                            <span><strong>{{ $record->business_name ?: 'Unnamed business' }}</strong><small>{{ $record->contact_name ?: 'No contact added' }}</small></span>
+                                            <span><strong>{{ $record->business_name ?: 'Unnamed business' }}</strong><small>{{ $record->business_code }}</small></span>
                                         </div>
                                     </td>
                                     <td>{{ $record->industry?->name ?? '—' }}</td>

@@ -47,6 +47,8 @@
 </form>
 
 <div id="calls-notification" class="alert d-none" role="status" aria-live="polite"></div>
+@if(session('success'))<div class="alert alert-success border-0 shadow-sm" role="status">{{ session('success') }}</div>@endif
+@if($errors->any())<div class="alert alert-danger border-0 shadow-sm" role="alert">{{ $errors->first() }}</div>@endif
 @forelse($recordGroups as $group)
 <div class="d-flex flex-wrap align-items-center gap-2 mt-4 mb-2">
     <h3 class="h6 mb-0">{{ $group['industry'] }}</h3>
@@ -60,6 +62,7 @@
             <thead class="table-light">
                 <tr>
                     <th>Business</th>
+                    <th>Unique Code</th>
                     <th>Contact</th>
                     <th>Phone</th>
                     <th>Business No.</th>
@@ -74,10 +77,12 @@
                 @foreach($group['records'] as $record)
                     @php($phone = $record->phone_number ?: $record->business_number)
                     @php($whatsAppNumber = $phone ? preg_replace('/\D+/', '', $phone) : '')
+                    @php($whatsAppNumber = $whatsAppNumber ? '91'.(str_starts_with($whatsAppNumber, '91') ? substr($whatsAppNumber, 2) : $whatsAppNumber) : '')
                     <tr>
                         @php($latestCall = $canViewCallDetails ? $record->callLogs->first() : null)
                         @php($businessName = $record->business_name ?: 'Unnamed business')
                         <td class="fw-semibold"><span title="{{ $businessName }}" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle">{{ $businessName }}</span></td>
+                        <td><code>{{ $record->business_code }}</code></td>
                         <td>{{ $record->contact_name ?: '—' }}</td>
                         <td>{{ $record->phone_number ?: '—' }}</td>
                         <td>{{ $record->business_number ?: '—' }}</td>
@@ -86,10 +91,10 @@
                             @if($canEditCalls)
                                 @php($typeColors = \App\Models\Data::DATA_TYPE_COLORS)
                                 @php($typeColor = $typeColors[$record->data_type] ?? '#64748b')
-                                <form method="POST" action="{{ route('data.data-type.update', $record) }}" class="call-type-form">
+                                <form method="POST" action="{{ route('data.data-type.update', $record) }}" class="call-type-form d-flex align-items-center gap-2">
                                     @csrf
                                     @method('PATCH')
-                                    <select class="form-select form-select-sm call-type-select" name="data_type" aria-label="Lead type for {{ $record->business_name }}" data-current-value="{{ $record->data_type }}" data-color="{{ $typeColor }}" style="color: {{ $typeColor }}" required>
+                                    <select class="form-select form-select-sm" name="data_type" aria-label="Lead type for {{ $record->business_name }}" style="color: {{ $typeColor }}" required>
                                         @unless(array_key_exists($record->data_type, $typeColors))
                                             <option value="" selected disabled>Select a lead type</option>
                                         @endunless
@@ -97,7 +102,7 @@
                                             <option value="{{ $type }}" data-color="{{ $color }}" @selected($record->data_type === $type)>{{ $type }}</option>
                                         @endforeach
                                     </select>
-                                    <noscript><button class="btn btn-sm btn-outline-primary mt-1">Save</button></noscript>
+                                    <button class="btn btn-sm btn-outline-primary" type="submit">Save</button>
                                 </form>
                             @else
                                 {{ $record->data_type ?: '—' }}
@@ -121,7 +126,7 @@
                             @if($phone)
                                 <a class="btn btn-sm btn-success js-call-link" href="tel:{{ preg_replace('/[^0-9+]/', '', $phone) }}" data-business-name="{{ $record->business_name }}" data-call-log-url="{{ route('data.call-logs.store', $record) }}" data-phone-number="{{ $phone }}"><i class="bi bi-telephone me-1"></i>Call</a>
                                 @if($whatsAppNumber !== '')
-                                    <a class="btn btn-sm btn-outline-success" href="https://wa.me/{{ $whatsAppNumber }}" target="_blank" rel="noopener noreferrer" aria-label="Open WhatsApp chat with {{ $record->business_name }}" title="Open WhatsApp"><i class="bi bi-whatsapp"></i></a>
+                                    <a class="btn btn-sm btn-outline-success" href="https://api.whatsapp.com/send?phone={{ $whatsAppNumber }}" target="_blank" rel="noopener noreferrer" aria-label="Open WhatsApp chat with {{ $record->business_name }}" title="Open WhatsApp"><i class="bi bi-whatsapp"></i></a>
                                 @endif
                             @endif
                             @if(auth()->user()->hasPermission('data'))
@@ -153,14 +158,44 @@
     <div class="small text-secondary">Showing {{ $records->firstItem() ?? 0 }} to {{ $records->lastItem() ?? 0 }} of {{ $records->total() }} records</div>
     {{ $records->onEachSide(1)->links('pagination::bootstrap-5') }}
 </div>
-@if($canEditCalls)
+@if($canEditCalls && $canRequestLeadShare)
+    <div class="modal fade" id="lead-share-modal" tabindex="-1" aria-labelledby="lead-share-title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+            <div class="modal-header"><div><h5 class="modal-title" id="lead-share-title">{{ auth()->user()->isTeamLeader() ? 'Transfer this lead' : 'Request approval to share' }}</h5><div class="small text-secondary" id="lead-share-business"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cancel"></button></div>
+            <div class="modal-body">
+                @if($shareRecipients->isNotEmpty())
+                    <label class="form-label" for="lead-share-recipient">{{ auth()->user()->isTeamLeader() ? 'Choose a recipient with the same or higher designation' : 'Choose a team leader' }}</label>
+                    <select class="form-select" id="lead-share-recipient" required><option value="">Select a recipient</option>@foreach($shareRecipients as $recipient)<option value="{{ $recipient->id }}">{{ $recipient->name }}{{ $recipient->designationRecord?->name ? ' — '.$recipient->designationRecord->name : '' }}</option>@endforeach</select>
+                    <div class="alert alert-danger d-none mt-3 mb-0" id="lead-share-error"></div>
+                @else
+                    <p class="mb-0 text-secondary">There are no eligible recipients available for this lead.</p>
+                @endif
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>@if($shareRecipients->isNotEmpty())<button type="button" class="btn btn-primary" id="lead-share-confirm">{{ auth()->user()->isTeamLeader() ? 'Transfer lead' : 'Request approval' }}</button>@endif</div>
+        </div></div>
+    </div>
     <script>
         const callsNotification = document.getElementById('calls-notification');
         function showCallsNotification(message, error = false) {
             callsNotification.textContent = message;
             callsNotification.className = `alert ${error ? 'alert-danger' : 'alert-success'}`;
         }
+        const leadShareModalElement = document.getElementById('lead-share-modal');
+        const leadShareModal = leadShareModalElement && window.bootstrap ? bootstrap.Modal.getOrCreateInstance(leadShareModalElement) : null;
+        let pendingQualifiedSelect = null;
         document.querySelectorAll('.call-type-select').forEach((select) => select.addEventListener('change', async () => {
+            if (select.value === 'Qualified -Transfer Now' && select.dataset.currentValue !== select.value && leadShareModal && select.form.dataset.canShare === '1') {
+                pendingQualifiedSelect = select;
+                document.getElementById('lead-share-business').textContent = select.form.dataset.businessName;
+                document.getElementById('lead-share-error')?.classList.add('d-none');
+                const recipient = document.getElementById('lead-share-recipient');
+                if (recipient) recipient.value = '';
+                leadShareModal.show();
+                return;
+            }
+            await saveCallLeadType(select);
+        }));
+        async function saveCallLeadType(select, shareRecipientId = null) {
             const previous = select.dataset.currentValue;
             const formData = new FormData(select.form);
             select.disabled = true;
@@ -175,14 +210,54 @@
                 if (!response.ok) throw new Error(result.message || Object.values(result.errors || {}).flat().join(' ') || 'Unable to update lead type.');
                 select.dataset.currentValue = result.data_type;
                 showCallsNotification(result.message);
+                if (shareRecipientId) {
+                    const shareResponse = await fetch(select.form.dataset.shareUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+                        body: JSON.stringify({ recipient_user_id: shareRecipientId }),
+                    });
+                    const shareResult = await shareResponse.json();
+                    if (!shareResponse.ok) throw new Error(Object.values(shareResult.errors || {}).flat().join(' ') || shareResult.message || 'Lead type was updated, but sharing failed.');
+                    showCallsNotification(shareResult.message);
+                }
             } catch (error) {
-                select.value = previous;
-                select.style.color = select.selectedOptions[0]?.dataset.color || select.dataset.color;
+                if (select.dataset.currentValue === previous) {
+                    select.value = previous;
+                    select.style.color = select.selectedOptions[0]?.dataset.color || select.dataset.color;
+                }
                 showCallsNotification(error.message || 'Unable to update lead type.', true);
+                if (shareRecipientId) throw error;
             } finally {
                 select.disabled = false;
             }
-        }));
+        }
+        document.getElementById('lead-share-confirm')?.addEventListener('click', async () => {
+            const recipient = document.getElementById('lead-share-recipient');
+            const error = document.getElementById('lead-share-error');
+            if (!pendingQualifiedSelect || !recipient.value) {
+                recipient?.focus();
+                return;
+            }
+            const confirm = document.getElementById('lead-share-confirm');
+            confirm.disabled = true;
+            try {
+                await saveCallLeadType(pendingQualifiedSelect, recipient.value);
+                if (pendingQualifiedSelect.dataset.currentValue === 'Qualified -Transfer Now') leadShareModal.hide();
+            } catch (shareError) {
+                error.textContent = shareError.message;
+                error.classList.remove('d-none');
+            } finally {
+                confirm.disabled = false;
+                pendingQualifiedSelect = null;
+            }
+        });
+        leadShareModalElement?.addEventListener('hidden.bs.modal', () => {
+            if (pendingQualifiedSelect && pendingQualifiedSelect.dataset.currentValue !== pendingQualifiedSelect.value) {
+                pendingQualifiedSelect.value = pendingQualifiedSelect.dataset.currentValue;
+                pendingQualifiedSelect.style.color = pendingQualifiedSelect.selectedOptions[0]?.dataset.color || pendingQualifiedSelect.dataset.color;
+            }
+            pendingQualifiedSelect = null;
+        });
 
         const notesModal = document.getElementById('call-notes-modal');
         if (notesModal) {

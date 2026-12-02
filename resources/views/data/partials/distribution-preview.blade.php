@@ -17,14 +17,16 @@
                 <table class="table table-sm align-middle mb-0">
                     <thead>
                         <tr>
-                            <th scope="col">Data ID</th>
+                            <th scope="col">Serial No.</th>
+                            <th scope="col">Unique Code</th>
                             <th scope="col">Business name</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($allocation['data'] as $dataRecord)
                             <tr>
-                                <td>#{{ $dataRecord['id'] }}</td>
+                                <td>{{ $dataRecord['id'] }}</td>
+                                <td><code>{{ $dataRecord['business_code'] }}</code></td>
                                 <td>{{ $dataRecord['business_name'] ?: 'Unnamed record' }}</td>
                             </tr>
                         @endforeach
